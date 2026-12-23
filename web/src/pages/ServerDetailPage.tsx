@@ -1,5 +1,18 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowUpCircle, Box, CheckCircle2, HardDrive } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowUpCircle,
+  Box,
+  CheckCircle2,
+  Globe,
+  HardDrive,
+  Lock,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldOff,
+} from 'lucide-react';
 import { api, type Agent, type ContainerStat, type MetricPoint } from '../lib/api';
 import { fmtBytes, fmtPct, fmtUptime } from '../lib/format';
 import { MetricCharts } from '../components/charts/MetricCharts';
@@ -24,6 +37,7 @@ export function ServerDetailPage({
   const [range, setRange] = useState('1h');
   const [points, setPoints] = useState<MetricPoint[]>([]);
   const [containers, setContainers] = useState<ContainerStat[]>([]);
+  const [portFilter, setPortFilter] = useState<'all' | 'risk' | 'exposed'>('all');
 
   useEffect(() => {
     let active = true;
@@ -170,6 +184,153 @@ export function ServerDetailPage({
           </div>
         </Card>
       )}
+
+      {/* Sécurité : Fail2ban & Ports ouverts */}
+      {agent.extensions?.security && (() => {
+        const sec = agent.extensions.security;
+        const f2b = sec.fail2ban;
+        const allPorts = sec.ports || [];
+        const filteredPorts = allPorts.filter((p) => {
+          if (portFilter === 'risk') return p.risk === 'danger' || p.risk === 'warning';
+          if (portFilter === 'exposed') return p.exposed;
+          return true;
+        });
+
+        return (
+          <Card className="p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold flex items-center gap-2">
+                <Shield className="h-4 w-4 text-violet-500" />
+                Sécurité & Ports ouverts
+              </h3>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {sec.danger_count > 0 && (
+                  <Badge tone="err">
+                    <ShieldAlert className="h-3 w-3" />
+                    {sec.danger_count} dangereux
+                  </Badge>
+                )}
+                {sec.warning_count > 0 && (
+                  <Badge tone="warn">
+                    <AlertTriangle className="h-3 w-3" />
+                    {sec.warning_count} à surveiller
+                  </Badge>
+                )}
+                {sec.danger_count === 0 && sec.warning_count === 0 && (
+                  <Badge tone="ok">
+                    <ShieldCheck className="h-3 w-3" />
+                    RAS
+                  </Badge>
+                )}
+              </div>
+            </div>
+
+            {/* Bloc Fail2ban */}
+            <div
+              className={`rounded-xl border p-3.5 flex flex-wrap items-center justify-between gap-3 ${
+                f2b.active
+                  ? 'border-emerald-500/30 bg-emerald-500/5'
+                  : f2b.installed
+                    ? 'border-amber-500/35 bg-amber-500/5'
+                    : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-900/40'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                {f2b.active ? (
+                  <ShieldCheck className="h-5 w-5 text-emerald-500 shrink-0" />
+                ) : f2b.installed ? (
+                  <ShieldAlert className="h-5 w-5 text-amber-500 shrink-0" />
+                ) : (
+                  <ShieldOff className="h-5 w-5 text-zinc-400 shrink-0" />
+                )}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-semibold">Fail2ban</span>
+                    <Badge tone={f2b.active ? 'ok' : f2b.installed ? 'warn' : 'neutral'}>
+                      {f2b.active ? 'Actif' : f2b.installed ? 'Installé mais inactif' : 'Non installé'}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    {f2b.active
+                      ? f2b.jails && f2b.jails.length > 0
+                        ? `Prisons actives : ${f2b.jails.join(', ')}`
+                        : 'Service fail2ban-server en cours d’exécution.'
+                      : f2b.installed
+                        ? 'Fail2ban est présent sur le serveur mais le service ne tourne pas.'
+                        : 'Aucune protection anti-bruteforce Fail2ban détectée sur ce serveur.'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Filtres Ports ouverts */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="text-xs text-zinc-500">
+                {allPorts.length} port{allPorts.length > 1 ? 's' : ''} en écoute · {sec.exposed_count} exposé{sec.exposed_count > 1 ? 's' : ''} sur le réseau
+              </div>
+              <div className="inline-flex rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-0.5 text-xs">
+                {[
+                  { k: 'all', label: `Tous (${allPorts.length})` },
+                  { k: 'risk', label: `Risques (${sec.danger_count + sec.warning_count})` },
+                  { k: 'exposed', label: `Exposés (${sec.exposed_count})` },
+                ].map((opt) => (
+                  <button
+                    key={opt.k}
+                    type="button"
+                    onClick={() => setPortFilter(opt.k as 'all' | 'risk' | 'exposed')}
+                    className={`px-2.5 py-1 rounded-md font-medium transition ${
+                      portFilter === opt.k
+                        ? 'bg-violet-600 text-white'
+                        : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Liste des ports */}
+            {filteredPorts.length === 0 ? (
+              <p className="text-xs text-zinc-500 py-4 text-center">Aucun port dans cette catégorie.</p>
+            ) : (
+              <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800">
+                {filteredPorts.map((p) => (
+                  <div
+                    key={`${p.proto}:${p.port}:${p.bind}`}
+                    className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+                          {p.port}/{p.proto.toUpperCase()}
+                        </span>
+                        <span className="font-medium text-sm">{p.service}</span>
+                        <span className="text-xs text-zinc-500">— {p.description}</span>
+                      </div>
+                      <p className="text-[11px] text-zinc-500">{p.reason}</p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-mono text-zinc-500">
+                        {p.exposed ? (
+                          <Globe className="h-3 w-3 text-amber-500" />
+                        ) : (
+                          <Lock className="h-3 w-3 text-emerald-500" />
+                        )}
+                        {p.exposed ? p.bind : 'Local'}
+                      </span>
+                      <Badge tone={p.risk === 'danger' ? 'err' : p.risk === 'warning' ? 'warn' : 'ok'}>
+                        {p.risk === 'danger' ? 'Dangereux' : p.risk === 'warning' ? 'À surveiller' : 'OK'}
+                      </Badge>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        );
+      })()}
 
       {/* Conteneurs Docker */}
       <Card className="p-4 space-y-3">

@@ -62,6 +62,33 @@ export interface OSUpdateJob {
   finished_at?: number;
 }
 
+export interface Fail2banInfo {
+  installed: boolean;
+  active: boolean;
+  status: 'active' | 'inactive' | 'not_installed';
+  jails?: string[];
+}
+
+export interface OpenPort {
+  port: number;
+  proto: 'tcp' | 'udp';
+  bind: string;
+  exposed: boolean;
+  service: string;
+  description: string;
+  risk: 'safe' | 'warning' | 'danger';
+  reason: string;
+}
+
+export interface SecurityInfo {
+  fail2ban: Fail2banInfo;
+  ports: OpenPort[];
+  danger_count: number;
+  warning_count: number;
+  exposed_count: number;
+  checked_at: number;
+}
+
 export interface Agent {
   id: string;
   name: string;
@@ -80,6 +107,7 @@ export interface Agent {
   latest?: SystemMetrics;
   extensions?: {
     os_updates?: OSUpdatesInfo;
+    security?: SecurityInfo;
     [key: string]: unknown;
   };
 }
