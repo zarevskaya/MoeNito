@@ -200,7 +200,7 @@ func (h *SettingsHandler) SaveChannel(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(body.Events) == 0 {
-		body.Events = []string{"alert.triggered", "alert.resolved", "agent.offline"}
+		body.Events = []string{"alert.triggered", "alert.resolved", "agent.offline", "agent.online"}
 	}
 
 	secretEnc := existingSecretEnc

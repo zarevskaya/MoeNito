@@ -4,7 +4,7 @@ import { api } from '../lib/api';
 import { Button, Card, Input } from '../components/ui/Primitives';
 
 export function AuthPage({ needsSetup, onSuccess }: { needsSetup: boolean; onSuccess: () => void }) {
-  const [username, setUsername] = useState('admin');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [totpRequired, setTotpRequired] = useState(false);
@@ -54,7 +54,13 @@ export function AuthPage({ needsSetup, onSuccess }: { needsSetup: boolean; onSuc
         <form onSubmit={submit} className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-zinc-500 mb-1.5">Identifiant</label>
-            <Input value={username} onChange={(e) => setUsername(e.target.value)} required autoComplete="username" />
+            <Input
+              placeholder="Nom d’utilisateur"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              required
+              autoComplete="username"
+            />
           </div>
           <div>
             <label className="block text-xs font-medium text-zinc-500 mb-1.5">

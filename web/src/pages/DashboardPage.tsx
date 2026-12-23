@@ -1,8 +1,10 @@
 import {
   ArrowUpCircle,
+  Bell,
   CheckCircle2,
   Cpu,
   Download,
+  Flame,
   HardDrive,
   MemoryStick,
   Network,
@@ -10,10 +12,15 @@ import {
   Power,
   RefreshCw,
   Server,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldOff,
   Sparkles,
   Terminal,
+  Thermometer,
 } from 'lucide-react';
-import type { Agent } from '../lib/api';
+import type { Agent, SecurityModulesConfig } from '../lib/api';
 import type { ActiveOSJobState } from '../components/OSJobModal';
 import { fmtBps, fmtBytes, fmtPct, fmtUptime } from '../lib/format';
 import { Badge, Button, Card, ProgressBar } from '../components/ui/Primitives';
@@ -21,9 +28,14 @@ import { Badge, Button, Card, ProgressBar } from '../components/ui/Primitives';
 export function DashboardPage({
   agents,
   jobsByAgent,
+  securityConfig,
+  firingCount,
+  activeChannelsCount,
   onSelectAgent,
   onAddNode,
   onOpenUpdates,
+  onOpenAlerts,
+  onOpenSettings,
   onCheckAll,
   onUpgradeAll,
   onStartAction,
@@ -32,9 +44,14 @@ export function DashboardPage({
 }: {
   agents: Agent[];
   jobsByAgent: Record<string, ActiveOSJobState>;
+  securityConfig: SecurityModulesConfig;
+  firingCount: number;
+  activeChannelsCount: number;
   onSelectAgent: (id: string) => void;
   onAddNode: () => void;
   onOpenUpdates: () => void;
+  onOpenAlerts: () => void;
+  onOpenSettings: () => void;
   onCheckAll: () => void;
   onUpgradeAll: () => void;
   onStartAction: (ag: Agent, action: 'os_check' | 'os_upgrade' | 'os_autoremove', openModal?: boolean) => void;
@@ -57,6 +74,11 @@ export function DashboardPage({
   const totalSecurity = agents.reduce((acc, a) => acc + (a.extensions?.os_updates?.security || 0), 0);
   const totalReboots = agents.filter((a) => a.extensions?.os_updates?.reboot_required).length;
   const anyJobRunning = Object.values(jobsByAgent).some((j) => j.status === 'running');
+
+  const secAgents = agents.filter((a) => a.status === 'online' && a.extensions?.security);
+  const f2bActiveCount = secAgents.filter((a) => a.extensions?.security?.fail2ban?.active).length;
+  const fwActiveCount = secAgents.filter((a) => a.extensions?.security?.firewall?.active).length;
+  const totalDangerPorts = secAgents.reduce((acc, a) => acc + (a.extensions?.security?.danger_count || 0), 0);
 
   return (
     <div className="space-y-6">
@@ -88,6 +110,84 @@ export function DashboardPage({
           </Button>
         </div>
       </div>
+
+      {/* Cartes de synthèse globale */}
+      {agents.length > 0 && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <Card className="p-4 flex items-center gap-3">
+            <div className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 ${offline > 0 ? 'bg-red-500/10 text-red-500' : 'bg-emerald-500/10 text-emerald-500'}`}>
+              <Server className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-zinc-500">Serveurs</div>
+              <div className="text-base font-bold tabular-nums">
+                {online} <span className="text-xs font-normal text-zinc-500">/ {agents.length} en ligne</span>
+              </div>
+            </div>
+          </Card>
+
+          {securityConfig.security_enabled && (
+            <Card className="p-4 flex items-center gap-3">
+              <div className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 ${totalDangerPorts > 0 ? 'bg-red-500/10 text-red-500' : 'bg-violet-500/10 text-violet-500'}`}>
+                {totalDangerPorts > 0 ? <ShieldAlert className="h-5 w-5" /> : <Shield className="h-5 w-5" />}
+              </div>
+              <div className="min-w-0">
+                <div className="text-[11px] font-medium text-zinc-500">Sécurité</div>
+                <div className="text-xs font-semibold flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+                  {securityConfig.security_fail2ban && (
+                    <span className={f2bActiveCount === secAgents.length && secAgents.length > 0 ? 'text-emerald-500' : 'text-zinc-700 dark:text-zinc-200'}>
+                      F2B {f2bActiveCount}/{secAgents.length}
+                    </span>
+                  )}
+                  {securityConfig.security_firewall && (
+                    <span className={fwActiveCount === secAgents.length && secAgents.length > 0 ? 'text-emerald-500' : 'text-zinc-700 dark:text-zinc-200'}>
+                      FW {fwActiveCount}/{secAgents.length}
+                    </span>
+                  )}
+                  {securityConfig.security_ports && totalDangerPorts > 0 && (
+                    <span className="text-red-500">
+                      {totalDangerPorts} risque{totalDangerPorts > 1 ? 's' : ''}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </Card>
+          )}
+
+          <Card onClick={onOpenUpdates} className="p-4 flex items-center gap-3">
+            <div className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 ${totalReboots > 0 || totalSecurity > 0 ? 'bg-amber-500/10 text-amber-500' : totalUpdates > 0 ? 'bg-violet-500/10 text-violet-500' : 'bg-emerald-500/10 text-emerald-500'}`}>
+              {totalUpdates > 0 || totalReboots > 0 ? <ArrowUpCircle className="h-5 w-5" /> : <CheckCircle2 className="h-5 w-5" />}
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-zinc-500">Mises à jour OS</div>
+              <div className="text-sm font-bold truncate">
+                {totalUpdates > 0
+                  ? `${totalUpdates} paquet${totalUpdates > 1 ? 's' : ''}`
+                  : totalReboots > 0
+                    ? `${totalReboots} reboot`
+                    : 'Tout est à jour'}
+              </div>
+            </div>
+          </Card>
+
+          <Card onClick={firingCount > 0 ? onOpenAlerts : onOpenSettings} className="p-4 flex items-center gap-3">
+            <div className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 ${firingCount > 0 ? 'bg-red-500/10 text-red-500' : 'bg-sky-500/10 text-sky-500'}`}>
+              <Bell className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-zinc-500">Alertes & Notifs</div>
+              <div className="text-xs font-semibold mt-0.5 truncate">
+                {firingCount > 0 ? (
+                  <span className="text-red-500">{firingCount} alerte{firingCount > 1 ? 's' : ''} active{firingCount > 1 ? 's' : ''}</span>
+                ) : (
+                  <span className="text-emerald-500">Aucune alerte</span>
+                )}
+                <span className="text-zinc-500 font-normal"> · {activeChannelsCount} canal{activeChannelsCount > 1 ? 'aux' : ''}</span>
+              </div>
+            </div>
+          </Card>
+        </div>
+      )}
 
       {/* Bandeau synthétique Mises à jour & Redémarrages */}
       {agents.length > 0 && (totalUpdates > 0 || totalReboots > 0) && (
@@ -201,6 +301,92 @@ export function DashboardPage({
                       <span className="flex items-center gap-1"><Network className="h-3.5 w-3.5" /> ↓ {fmtBps(m.net_rx_bps)} · ↑ {fmtBps(m.net_tx_bps)}</span>
                       <span>Load {m.load_1.toFixed(2)} · Up {fmtUptime(m.uptime_sec)}</span>
                     </div>
+
+                    {/* Micro-pilules Sécurité & Matériel (optionnelles selon Paramètres) */}
+                    {(() => {
+                      const sec = a.extensions?.security;
+                      const ins = a.extensions?.insights;
+                      const showF2B = securityConfig.security_enabled && securityConfig.security_fail2ban && sec?.fail2ban;
+                      const showFW = securityConfig.security_enabled && securityConfig.security_firewall && sec?.firewall;
+                      const showDanger = securityConfig.security_enabled && securityConfig.security_ports && (sec?.danger_count || 0) > 0;
+                      const showTemp = securityConfig.insights_enabled && securityConfig.insights_temps && (ins?.max_temp_c || 0) > 0;
+                      const smartFailed = securityConfig.insights_enabled && securityConfig.insights_temps && (ins?.smart || []).some((d) => d.health === 'FAILED');
+
+                      if (!showF2B && !showFW && !showDanger && !showTemp && !smartFailed) return null;
+
+                      const fwLabel =
+                        sec?.firewall?.backend === 'ufw'
+                          ? 'UFW'
+                          : sec?.firewall?.backend === 'firewalld'
+                            ? 'firewalld'
+                            : sec?.firewall?.backend === 'nftables'
+                              ? 'nftables'
+                              : sec?.firewall?.backend === 'iptables'
+                                ? 'iptables'
+                                : 'Pare-feu';
+
+                      return (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {showF2B && sec?.fail2ban && (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                                sec.fail2ban.active
+                                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                                  : sec.fail2ban.installed
+                                    ? 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                                    : 'border-zinc-200 dark:border-zinc-800 bg-zinc-100/60 dark:bg-zinc-900 text-zinc-500'
+                              }`}
+                            >
+                              {sec.fail2ban.active ? (
+                                <ShieldCheck className="h-3 w-3" />
+                              ) : (
+                                <ShieldOff className="h-3 w-3" />
+                              )}
+                              Fail2ban {sec.fail2ban.active ? 'OK' : sec.fail2ban.installed ? 'inactif' : 'off'}
+                            </span>
+                          )}
+                          {showFW && sec?.firewall && (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                                sec.firewall.active
+                                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                                  : sec.firewall.detected
+                                    ? 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                                    : 'border-zinc-200 dark:border-zinc-800 bg-zinc-100/60 dark:bg-zinc-900 text-zinc-500'
+                              }`}
+                            >
+                              <Flame className="h-3 w-3" />
+                              {sec.firewall.active ? `${fwLabel} actif` : sec.firewall.detected ? `${fwLabel} inactif` : 'Sans pare-feu'}
+                            </span>
+                          )}
+                          {showDanger && sec && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-red-500/35 bg-red-500/10 px-2 py-0.5 text-[11px] font-medium text-red-500">
+                              <ShieldAlert className="h-3 w-3" />
+                              {sec.danger_count} port{sec.danger_count > 1 ? 's' : ''} à risque
+                            </span>
+                          )}
+                          {showTemp && ins?.max_temp_c && (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-mono font-medium ${
+                                ins.max_temp_c >= 80
+                                  ? 'border-red-500/35 bg-red-500/10 text-red-500'
+                                  : ins.max_temp_c >= 65
+                                    ? 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                                    : 'border-zinc-200 dark:border-zinc-800 bg-zinc-100/60 dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300'
+                              }`}
+                            >
+                              <Thermometer className="h-3 w-3" />
+                              {ins.max_temp_c.toFixed(0)}°C
+                            </span>
+                          )}
+                          {smartFailed && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-red-500/35 bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold text-red-500">
+                              SMART !
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Pied de carte : état OS + actions rapides indépendantes */}
                     {(upd || isRunning) && (

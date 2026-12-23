@@ -134,7 +134,7 @@ export function SettingsPage({
   const [url, setUrl] = useState('');
   const [secret, setSecret] = useState('');
   const [priority, setPriority] = useState(6);
-  const [events, setEvents] = useState<string[]>(['alert.triggered', 'alert.resolved', 'agent.offline']);
+  const [events, setEvents] = useState<string[]>(['alert.triggered', 'alert.resolved', 'agent.offline', 'agent.online']);
   const [saving, setSaving] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -176,14 +176,14 @@ export function SettingsPage({
     setUrl('');
     setSecret('');
     setPriority(6);
-    setEvents(['alert.triggered', 'alert.resolved', 'agent.offline']);
+    setEvents(['alert.triggered', 'alert.resolved', 'agent.offline', 'agent.online']);
   };
 
   const normalizeEvents = (raw?: string[]) => {
     const normalized = (raw || []).map((e) =>
       e === 'firing' ? 'alert.triggered' : e === 'resolved' ? 'alert.resolved' : e === 'offline' ? 'agent.offline' : e === 'online' ? 'agent.online' : e,
     );
-    return normalized.length > 0 ? Array.from(new Set(normalized)) : ['alert.triggered', 'alert.resolved', 'agent.offline'];
+    return normalized.length > 0 ? Array.from(new Set(normalized)) : ['alert.triggered', 'alert.resolved', 'agent.offline', 'agent.online'];
   };
 
   const startEdit = (c: NotificationChannel) => {
@@ -389,9 +389,9 @@ export function SettingsPage({
     }
   };
 
-  const tabs: { key: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
+  const tabs: { key: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { key: 'general', label: 'Général & Modules', icon: Sliders },
-    { key: 'notifications', label: 'Notifications', icon: Bell, badge: channels.filter((c) => c.enabled).length || undefined },
+    { key: 'notifications', label: 'Notifications', icon: Bell },
     { key: 'account', label: 'Compte & 2FA', icon: Lock },
     { key: 'system', label: 'Stockage & Backup', icon: Database },
   ];
@@ -423,15 +423,6 @@ export function SettingsPage({
             >
               <Icon className="h-3.5 w-3.5" />
               {t.label}
-              {t.badge !== undefined && (
-                <span
-                  className={`rounded-full px-1.5 py-0.2 text-[10px] font-semibold ${
-                    active ? 'bg-white/20 text-white' : 'bg-violet-500/15 text-violet-500'
-                  }`}
-                >
-                  {t.badge}
-                </span>
-              )}
             </button>
           );
         })}
@@ -1071,15 +1062,15 @@ export function SettingsPage({
           <Card className="p-5 space-y-3">
             <h2 className="text-sm font-semibold flex items-center gap-2">
               <Database className="h-4 w-4 text-violet-500" />
-              Politique de rétention & Downsampling (SQLite WAL)
+              Historique des mesures
             </h2>
             <p className="text-xs text-zinc-500">
-              Les métriques anciennes sont automatiquement agrégées en arrière-plan pour garder une base légère et rapide.
+              Pour garder une base rapide et légère, MoeNito conserve les mesures détaillées pendant {retention.raw_hours} h, puis les résume automatiquement.
             </p>
             <div className="grid grid-cols-3 gap-3 pt-1 text-center">
               <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3.5 bg-zinc-50/50 dark:bg-zinc-900/30">
                 <div className="text-xl font-bold">{retention.raw_hours} h</div>
-                <div className="text-xs text-zinc-500 mt-0.5">Brut (10 s)</div>
+                <div className="text-xs text-zinc-500 mt-0.5">Détail complet</div>
               </div>
               <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3.5 bg-zinc-50/50 dark:bg-zinc-900/30">
                 <div className="text-xl font-bold">{retention['5m_days']} j</div>
@@ -1100,8 +1091,8 @@ export function SettingsPage({
                 <span className="font-mono font-semibold">v{version}</span>
               </div>
               <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3 flex items-center justify-between">
-                <span className="text-zinc-500">Base de données</span>
-                <span className="font-mono font-semibold">SQLite WAL</span>
+                <span className="text-zinc-500">Stockage local</span>
+                <span className="font-mono font-semibold">SQLite intégré</span>
               </div>
             </div>
           </Card>

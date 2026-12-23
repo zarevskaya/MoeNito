@@ -23,6 +23,7 @@ export function App() {
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [firingCount, setFiringCount] = useState(0);
+  const [activeChannelsCount, setActiveChannelsCount] = useState(0);
   const [jobsByAgent, setJobsByAgent] = useState<Record<string, ActiveOSJobState>>({});
   const [modalJobAgentId, setModalJobAgentId] = useState<string | null>(null);
   const [osError, setOSError] = useState('');
@@ -91,6 +92,7 @@ export function App() {
       const res = await api.getSettings();
       const s = res.settings || {};
       const asBool = (k: string) => (typeof s[k] === 'boolean' ? (s[k] as boolean) : true);
+      setActiveChannelsCount((res.channels || []).filter((c) => c.enabled).length);
       setSecurityConfig({
         security_enabled: asBool('security_enabled'),
         security_fail2ban: asBool('security_fail2ban'),
@@ -372,9 +374,14 @@ export function App() {
         <DashboardPage
           agents={agents}
           jobsByAgent={jobsByAgent}
+          securityConfig={securityConfig}
+          firingCount={firingCount}
+          activeChannelsCount={activeChannelsCount}
           onSelectAgent={(id) => setSelectedAgentId(id)}
           onAddNode={() => setNav('nodes')}
           onOpenUpdates={() => setNav('updates')}
+          onOpenAlerts={() => setNav('alerts')}
+          onOpenSettings={() => setNav('settings')}
           onCheckAll={() => void checkAllOS()}
           onUpgradeAll={() => void upgradeAllOS()}
           onStartAction={(ag, action, open) => void startOSAction(ag, action, open)}
