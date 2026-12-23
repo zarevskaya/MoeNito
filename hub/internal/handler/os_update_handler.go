@@ -478,7 +478,8 @@ WantedBy=multi-user.target
 UNITEOF
 
 systemctl daemon-reload
-systemctl enable --now moenito-updater.service
+systemctl enable moenito-updater.service
+systemctl restart moenito-updater.service
 echo ""
 echo "moenito-updater est actif sur /run/moenito/updater.sock !"
 echo "Assurez-vous que votre docker-compose.yml contient le volume :"
