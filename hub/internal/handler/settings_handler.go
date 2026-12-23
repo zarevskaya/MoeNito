@@ -2,9 +2,14 @@ package handler
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,14 +24,16 @@ import (
 
 type SettingsHandler struct {
 	repo       *repository.SettingsRepo
+	alerts     *repository.AlertRepo
+	db         *sql.DB
 	state      *hubstate.Registry
 	cfg        *config.Config
 	cipher     *notifiers.SecretCipher
 	dispatcher *notifiers.ChannelDispatcher
 }
 
-func NewSettingsHandler(repo *repository.SettingsRepo, state *hubstate.Registry, cfg *config.Config, cipher *notifiers.SecretCipher, dispatcher *notifiers.ChannelDispatcher) *SettingsHandler {
-	return &SettingsHandler{repo: repo, state: state, cfg: cfg, cipher: cipher, dispatcher: dispatcher}
+func NewSettingsHandler(repo *repository.SettingsRepo, alerts *repository.AlertRepo, db *sql.DB, state *hubstate.Registry, cfg *config.Config, cipher *notifiers.SecretCipher, dispatcher *notifiers.ChannelDispatcher) *SettingsHandler {
+	return &SettingsHandler{repo: repo, alerts: alerts, db: db, state: state, cfg: cfg, cipher: cipher, dispatcher: dispatcher}
 }
 
 func (h *SettingsHandler) Get(w http.ResponseWriter, r *http.Request) {
@@ -35,6 +42,10 @@ func (h *SettingsHandler) Get(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "Impossible de lire les réglages")
 		return
 	}
+	// Ne jamais exposer les secrets TOTP internes dans /api/v1/settings
+	delete(all, "admin_totp_secret")
+	delete(all, "admin_totp_pending")
+
 	channels, err := h.repo.ListChannels(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "Impossible de lire les canaux")
@@ -59,12 +70,16 @@ func (h *SettingsHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().Unix()
 	allowed := map[string]bool{
-		"theme":             true,
-		"instance_name":     true,
-		"security_enabled":  true,
-		"security_fail2ban": true,
-		"security_firewall": true,
-		"security_ports":    true,
+		"theme":              true,
+		"instance_name":      true,
+		"security_enabled":   true,
+		"security_fail2ban":  true,
+		"security_firewall":  true,
+		"security_ports":     true,
+		"insights_enabled":   true,
+		"insights_temps":     true,
+		"insights_processes": true,
+		"insights_services":  true,
 	}
 	for k, v := range body {
 		if !allowed[k] {
@@ -76,6 +91,60 @@ func (h *SettingsHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (h *SettingsHandler) ExportConfig(w http.ResponseWriter, r *http.Request) {
+	all, err := h.repo.GetAll(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "Export impossible")
+		return
+	}
+	delete(all, "admin_totp_secret")
+	delete(all, "admin_totp_pending")
+	channels, _ := h.repo.ListChannels(r.Context())
+	var rules []domain.AlertRule
+	if h.alerts != nil {
+		rules, _ = h.alerts.ListRules(r.Context())
+	}
+	payload := map[string]any{
+		"exported_at": time.Now().UTC().Format(time.RFC3339),
+		"settings":    all,
+		"alert_rules": rules,
+		"channels":    channels,
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="moenito-config-%s.json"`, time.Now().Format("20060102-150405")))
+	w.WriteHeader(http.StatusOK)
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(payload)
+}
+
+func (h *SettingsHandler) BackupDB(w http.ResponseWriter, r *http.Request) {
+	if h.db == nil {
+		writeErr(w, http.StatusInternalServerError, "Base de données indisponible")
+		return
+	}
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	tmpPath := filepath.Join(os.TempDir(), "moenito-backup-"+hex.EncodeToString(b)+".db")
+	defer os.Remove(tmpPath)
+
+	if _, err := h.db.ExecContext(r.Context(), `VACUUM INTO ?`, tmpPath); err != nil {
+		writeErr(w, http.StatusInternalServerError, "Impossible de créer la sauvegarde SQLite")
+		return
+	}
+	f, err := os.Open(tmpPath)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "Lecture de la sauvegarde impossible")
+		return
+	}
+	defer f.Close()
+
+	w.Header().Set("Content-Type", "application/x-sqlite3")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="moenito-backup-%s.db"`, time.Now().Format("20060102-150405")))
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, f)
 }
 
 func (h *SettingsHandler) SaveChannel(w http.ResponseWriter, r *http.Request) {

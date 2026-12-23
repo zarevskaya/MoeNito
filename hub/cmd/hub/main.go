@@ -62,7 +62,7 @@ func main() {
 	bus.Register(chanDispatcher)
 
 	// Services
-	authSvc := service.NewAuthService(userRepo, sessionRepo, cfg.SessionTTL)
+	authSvc := service.NewAuthService(userRepo, sessionRepo, cfg.SessionTTL, settingsRepo, notifCipher)
 	agentSvc := service.NewAgentService(agentRepo, metricsRepo, state)
 	osUpdateSvc := service.NewOSUpdateService(osJobRepo, agentRepo, state)
 	alertSvc := service.NewAlertService(alertRepo, agentRepo, bus)
@@ -81,7 +81,7 @@ func main() {
 		AgentH:    handler.NewAgentHandler(agentSvc, metricsRepo, cfg, version),
 		AlertH:    handler.NewAlertHandler(alertSvc),
 		OSUpdateH: handler.NewOSUpdateHandler(osUpdateSvc),
-		SettingsH: handler.NewSettingsHandler(settingsRepo, state, cfg, notifCipher, chanDispatcher),
+		SettingsH: handler.NewSettingsHandler(settingsRepo, alertRepo, sqlDB, state, cfg, notifCipher, chanDispatcher),
 		WSAgentH:  handler.NewWSAgentHandler(ingestSvc, osUpdateSvc, state, cfg, logger),
 		WebFS:     webFS,
 	})

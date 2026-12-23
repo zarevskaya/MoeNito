@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -36,7 +37,8 @@ func NewAlertService(repo *repository.AlertRepo, agents *repository.AgentRepo, b
 
 func (s *AlertService) CreateRule(ctx context.Context, agentID *string, metric, operator string, threshold float64, forSec int) (*domain.AlertRule, error) {
 	switch metric {
-	case "cpu_pct", "mem_pct", "disk_used_pct", "load_1", "offline":
+	case "cpu_pct", "mem_pct", "disk_used_pct", "load_1", "offline",
+		"temp_max", "docker_unhealthy", "os_security_updates", "os_reboot_required", "fail2ban_down":
 	default:
 		return nil, errors.New("métrique d'alerte non supportée")
 	}
@@ -117,7 +119,7 @@ func (s *AlertService) ListEvents(ctx context.Context, limit int) ([]domain.Aler
 }
 
 // EvaluateMetrics vérifie toutes les règles actives applicables à cet agent.
-func (s *AlertService) EvaluateMetrics(ctx context.Context, ag domain.Agent, sys model.SystemMetrics, now int64) {
+func (s *AlertService) EvaluateMetrics(ctx context.Context, ag domain.Agent, sys model.SystemMetrics, containers []model.ContainerStat, exts map[string]json.RawMessage, now int64) {
 	rules, err := s.ListRules(ctx)
 	if err != nil {
 		return
@@ -129,11 +131,19 @@ func (s *AlertService) EvaluateMetrics(ctx context.Context, ag domain.Agent, sys
 		if ru.AgentID != nil && *ru.AgentID != "" && *ru.AgentID != ag.ID {
 			continue
 		}
-		val, ok := extractMetric(ru.Metric, sys)
+		val, ok := extractMetric(ru.Metric, sys, containers, exts)
 		if !ok {
 			continue
 		}
-		breached := compare(val, ru.Operator, ru.Threshold)
+		var breached bool
+		switch ru.Metric {
+		case "os_reboot_required", "fail2ban_down":
+			breached = val >= 1
+		case "docker_unhealthy", "os_security_updates":
+			breached = val > ru.Threshold
+		default:
+			breached = compare(val, ru.Operator, ru.Threshold)
+		}
 		s.handleCondition(ctx, ru, ag, val, breached, now)
 	}
 }
@@ -213,7 +223,7 @@ func (s *AlertService) handleCondition(ctx context.Context, ru domain.AlertRule,
 
 	rid := ru.ID
 	sev := "warning"
-	if ru.Metric == "offline" || val >= 95 {
+	if ru.Metric == "offline" || ru.Metric == "fail2ban_down" || (ru.Metric == "temp_max" && val >= 85) || val >= 95 {
 		sev = "critical"
 	}
 	msg := formatAlertMessage(ag.Name, ru, val)
@@ -245,7 +255,7 @@ func (s *AlertService) handleCondition(ctx context.Context, ru domain.AlertRule,
 	}
 }
 
-func extractMetric(metric string, sys model.SystemMetrics) (float64, bool) {
+func extractMetric(metric string, sys model.SystemMetrics, containers []model.ContainerStat, exts map[string]json.RawMessage) (float64, bool) {
 	switch metric {
 	case "cpu_pct":
 		return sys.CPUPct, true
@@ -255,6 +265,70 @@ func extractMetric(metric string, sys model.SystemMetrics) (float64, bool) {
 		return sys.DiskUsedPct, true
 	case "load_1":
 		return sys.Load1, true
+	case "temp_max":
+		raw, ok := exts["insights"]
+		if !ok || len(raw) == 0 {
+			return 0, false
+		}
+		var ins struct {
+			MaxTempC float64 `json:"max_temp_c"`
+		}
+		if err := json.Unmarshal(raw, &ins); err != nil || ins.MaxTempC <= 0 {
+			return 0, false
+		}
+		return ins.MaxTempC, true
+	case "docker_unhealthy":
+		var bad float64
+		for _, c := range containers {
+			if c.State != "running" || (c.Health != "" && c.Health != "healthy") {
+				bad++
+			}
+		}
+		return bad, true
+	case "os_security_updates":
+		raw, ok := exts["os_updates"]
+		if !ok || len(raw) == 0 {
+			return 0, false
+		}
+		var upd struct {
+			Security int `json:"security"`
+		}
+		if err := json.Unmarshal(raw, &upd); err != nil {
+			return 0, false
+		}
+		return float64(upd.Security), true
+	case "os_reboot_required":
+		raw, ok := exts["os_updates"]
+		if !ok || len(raw) == 0 {
+			return 0, false
+		}
+		var upd struct {
+			RebootRequired bool `json:"reboot_required"`
+		}
+		if err := json.Unmarshal(raw, &upd); err != nil {
+			return 0, false
+		}
+		if upd.RebootRequired {
+			return 1, true
+		}
+		return 0, true
+	case "fail2ban_down":
+		raw, ok := exts["security"]
+		if !ok || len(raw) == 0 {
+			return 0, false
+		}
+		var sec struct {
+			Fail2ban struct {
+				Active bool `json:"active"`
+			} `json:"fail2ban"`
+		}
+		if err := json.Unmarshal(raw, &sec); err != nil {
+			return 0, false
+		}
+		if !sec.Fail2ban.Active {
+			return 1, true
+		}
+		return 0, true
 	default:
 		return 0, false
 	}
@@ -287,14 +361,36 @@ func metricLabel(m string) string {
 		return "Load Average"
 	case "offline":
 		return "Serveur hors ligne"
+	case "temp_max":
+		return "Température max (°C)"
+	case "docker_unhealthy":
+		return "Conteneurs Docker arrêtés / unhealthy"
+	case "os_security_updates":
+		return "Mises à jour de sécurité OS"
+	case "os_reboot_required":
+		return "Redémarrage système requis"
+	case "fail2ban_down":
+		return "Fail2ban inactif"
 	default:
 		return m
 	}
 }
 
 func formatAlertMessage(agentName string, ru domain.AlertRule, val float64) string {
-	if ru.Metric == "offline" {
+	switch ru.Metric {
+	case "offline":
 		return fmt.Sprintf("Le serveur %s est injoignable depuis plus de %d s.", agentName, ru.ForSeconds)
+	case "os_reboot_required":
+		return fmt.Sprintf("Le serveur %s nécessite un redémarrage système (noyau / bibliothèques).", agentName)
+	case "fail2ban_down":
+		return fmt.Sprintf("Fail2ban est inactif ou absent sur %s.", agentName)
+	case "docker_unhealthy":
+		return fmt.Sprintf("%.0f conteneur(s) arrêté(s) ou unhealthy sur %s.", val, agentName)
+	case "os_security_updates":
+		return fmt.Sprintf("%.0f mise(s) à jour de sécurité disponible(s) sur %s.", val, agentName)
+	case "temp_max":
+		return fmt.Sprintf("Température élevée sur %s : %.1f °C (seuil %.1f °C).", agentName, val, ru.Threshold)
+	default:
+		return fmt.Sprintf("%s sur %s : %.1f (seuil %.1f pendant %d s)", metricLabel(ru.Metric), agentName, val, ru.Threshold, ru.ForSeconds)
 	}
-	return fmt.Sprintf("%s sur %s : %.1f (seuil %.1f pendant %d s)", metricLabel(ru.Metric), agentName, val, ru.Threshold, ru.ForSeconds)
 }

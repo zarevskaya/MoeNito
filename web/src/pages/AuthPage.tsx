@@ -7,6 +7,8 @@ export function AuthPage({ needsSetup, onSuccess }: { needsSetup: boolean; onSuc
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [totpRequired, setTotpRequired] = useState(false);
+  const [totpCode, setTotpCode] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -22,11 +24,15 @@ export function AuthPage({ needsSetup, onSuccess }: { needsSetup: boolean; onSuc
       if (needsSetup) {
         await api.setup(username, password);
       } else {
-        await api.login(username, password);
+        await api.login(username, password, totpRequired ? totpCode : undefined);
       }
       onSuccess();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur d’authentification');
+      const e2 = err as Error & { totpRequired?: boolean };
+      if (e2.totpRequired) {
+        setTotpRequired(true);
+      }
+      setError(e2.message || 'Erreur d’authentification');
     } finally {
       setLoading(false);
     }
@@ -67,6 +73,22 @@ export function AuthPage({ needsSetup, onSuccess }: { needsSetup: boolean; onSuc
             <div>
               <label className="block text-xs font-medium text-zinc-500 mb-1.5">Confirmer le mot de passe</label>
               <Input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required autoComplete="new-password" />
+            </div>
+          )}
+          {!needsSetup && totpRequired && (
+            <div>
+              <label className="block text-xs font-medium text-zinc-500 mb-1.5">Code 2FA (6 chiffres)</label>
+              <Input
+                inputMode="numeric"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                placeholder="123456"
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                required
+                autoFocus
+                autoComplete="one-time-code"
+              />
             </div>
           )}
 

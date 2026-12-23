@@ -185,6 +185,54 @@ def collect_apt_status():
         "packages": pkgs[:30],
     }
 
+def collect_smart_status():
+    if not shutil.which("smartctl"):
+        return []
+    try:
+        scan = subprocess.run(
+            ["smartctl", "--scan-open", "-j"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=10,
+        )
+        scan_data = json.loads(scan.stdout or "{}")
+    except Exception:
+        return []
+    disks = []
+    for dev in (scan_data.get("devices") or [])[:16]:
+        name = dev.get("name") or ""
+        if not name.startswith("/dev/"):
+            continue
+        cmd = ["smartctl", "-H", "-A", "-i", "-j"]
+        if dev.get("type"):
+            cmd.extend(["-d", str(dev["type"])])
+        cmd.append(name)
+        try:
+            proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=10)
+            info = json.loads(proc.stdout or "{}")
+        except Exception:
+            continue
+        passed = (info.get("smart_status") or {}).get("passed")
+        health = "PASSED" if passed is True else ("FAILED" if passed is False else "UNKNOWN")
+        temp = int((info.get("temperature") or {}).get("current") or 0)
+        poh = int((info.get("power_on_time") or {}).get("hours") or 0)
+        realloc = 0
+        for attr in ((info.get("ata_smart_attributes") or {}).get("table") or []):
+            if attr.get("id") in (5, 197, 198):
+                realloc += int((attr.get("raw") or {}).get("value") or 0)
+        model = info.get("model_name") or info.get("scsi_model_name") or ""
+        disks.append({
+            "device": name,
+            "model": model,
+            "health": health,
+            "temp_c": temp,
+            "power_on_hours": poh,
+            "reallocated": realloc,
+        })
+    return disks
+
 def send_msg(conn, obj):
     try:
         conn.sendall((json.dumps(obj) + "\n").encode("utf-8"))
@@ -332,6 +380,13 @@ def handle_client(conn):
             send_msg(conn, {"type": "status", "ok": True, "info": collect_apt_status()})
         except Exception as exc:
             send_msg(conn, {"type": "status", "ok": False, "error": str(exc)})
+        return
+
+    if action == "smart":
+        try:
+            send_msg(conn, {"type": "smart", "ok": True, "disks": collect_smart_status()})
+        except Exception as exc:
+            send_msg(conn, {"type": "smart", "ok": False, "error": str(exc)})
         return
 
     if action not in COMMANDS and action != "fail2ban_configure":

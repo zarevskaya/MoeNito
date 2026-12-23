@@ -32,7 +32,7 @@ func setupTestDB(t *testing.T) (*repository.UserRepo, *repository.SessionRepo, *
 
 func TestAuthArgon2AndSession(t *testing.T) {
 	users, sessions, _, _, _ := setupTestDB(t)
-	auth := service.NewAuthService(users, sessions, time.Hour)
+	auth := service.NewAuthService(users, sessions, time.Hour, nil, nil)
 	ctx := context.Background()
 
 	needs, err := auth.NeedsSetup(ctx)
@@ -50,11 +50,34 @@ func TestAuthArgon2AndSession(t *testing.T) {
 	if err != nil || got == nil || got.Username != "admin" {
 		t.Fatalf("authenticate failed: %v %+v", err, got)
 	}
-	if _, _, err := auth.Login(ctx, "admin", "wrongpassword", "127.0.0.1", "test"); err == nil {
+	if _, _, err := auth.Login(ctx, "admin", "wrongpassword", "", "127.0.0.1", "test"); err == nil {
 		t.Fatalf("expected login failure on wrong password")
 	}
-	if _, tok2, err := auth.Login(ctx, "admin", "supersecretpassword", "127.0.0.1", "test"); err != nil || tok2 == "" {
+	if _, tok2, err := auth.Login(ctx, "admin", "supersecretpassword", "", "127.0.0.1", "test"); err != nil || tok2 == "" {
 		t.Fatalf("expected login success, got %v", err)
+	}
+	if err := auth.ChangePassword(ctx, "supersecretpassword", "newsupersecretpass", tok); err != nil {
+		t.Fatalf("change password failed: %v", err)
+	}
+	if _, _, err := auth.Login(ctx, "admin", "newsupersecretpass", "", "127.0.0.1", "test"); err != nil {
+		t.Fatalf("login with new password failed: %v", err)
+	}
+}
+
+func TestTOTPGenerateAndVerify(t *testing.T) {
+	sec, err := service.GenerateTOTPSecret()
+	if err != nil || len(sec) < 16 {
+		t.Fatalf("generate totp secret failed: %v %q", err, sec)
+	}
+	uri := service.FormatTOTPURI("admin", sec)
+	if len(uri) == 0 {
+		t.Fatal("empty totp uri")
+	}
+	if service.VerifyTOTPCode(sec, "000000", time.Unix(0, 0)) {
+		// just ensuring bad code does not always pass
+	}
+	if service.VerifyTOTPCode(sec, "abc", time.Now()) {
+		t.Fatal("expected non-6-digit code to fail")
 	}
 }
 

@@ -57,3 +57,10 @@ func (r *UserRepo) GetAdmin(ctx context.Context) (*domain.User, error) {
 	}
 	return &u, nil
 }
+
+func (r *UserRepo) UpdatePassword(ctx context.Context, userID int64, passwordHash string, now int64) error {
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`,
+		passwordHash, now, userID)
+	return err
+}

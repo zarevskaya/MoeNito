@@ -30,11 +30,40 @@ type updaterReq struct {
 }
 
 type updaterMsg struct {
-	Type  string         `json:"type"` // "pong" | "status" | "log" | "done"
+	Type  string         `json:"type"` // "pong" | "status" | "smart" | "log" | "done"
 	Line  string         `json:"line,omitempty"`
 	OK    bool           `json:"ok,omitempty"`
 	Error string         `json:"error,omitempty"`
 	Info  *OSUpdatesInfo `json:"info,omitempty"`
+	Disks []SmartDisk    `json:"disks,omitempty"`
+}
+
+// Smart interroge moenito-updater pour obtenir l'état SMART des disques (si smartctl est installé).
+func (u *UpdaterClient) Smart(ctx context.Context) ([]SmartDisk, error) {
+	var d net.Dialer
+	d.Timeout = 2 * time.Second
+	conn, err := d.DialContext(ctx, "unix", u.sockPath)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+	if _, err := conn.Write([]byte(`{"action":"smart"}` + "\n")); err != nil {
+		return nil, err
+	}
+	sc := bufio.NewScanner(conn)
+	sc.Buffer(make([]byte, 0, 64*1024), 256*1024)
+	if !sc.Scan() {
+		return nil, errors.New("aucune réponse smart de moenito-updater")
+	}
+	var msg updaterMsg
+	if err := json.Unmarshal(sc.Bytes(), &msg); err != nil {
+		return nil, err
+	}
+	if msg.Type != "smart" || !msg.OK {
+		return nil, errors.New("smart indisponible")
+	}
+	return msg.Disks, nil
 }
 
 // Status interroge moenito-updater pour obtenir la liste exacte des paquets upgradables via simulation APT.

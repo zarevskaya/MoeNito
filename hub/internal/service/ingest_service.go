@@ -96,7 +96,7 @@ func (s *IngestService) HandleMetrics(ctx context.Context, ag domain.Agent, ts i
 	_ = s.agents.SetStatus(ctx, ag.ID, "online", now)
 	s.state.UpdateLatest(ag.ID, ts, payload.System, payload.Extensions, len(payload.Containers))
 	if s.alerts != nil {
-		s.alerts.EvaluateMetrics(ctx, ag, payload.System, now)
+		s.alerts.EvaluateMetrics(ctx, ag, payload.System, payload.Containers, payload.Extensions, now)
 	}
 	return nil
 }

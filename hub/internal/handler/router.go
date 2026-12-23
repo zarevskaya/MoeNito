@@ -84,6 +84,13 @@ func NewRouter(d RouterDeps) http.Handler {
 
 			priv.Get("/settings", d.SettingsH.Get)
 			priv.Put("/settings", d.SettingsH.Update)
+			priv.Get("/settings/export", d.SettingsH.ExportConfig)
+			priv.Get("/settings/backup", d.SettingsH.BackupDB)
+			priv.Post("/auth/password", d.AuthH.ChangePassword)
+			priv.Get("/auth/totp/status", d.AuthH.TOTPStatus)
+			priv.Post("/auth/totp/setup", d.AuthH.TOTPSetup)
+			priv.Post("/auth/totp/enable", d.AuthH.TOTPEnable)
+			priv.Post("/auth/totp/disable", d.AuthH.TOTPDisable)
 			priv.Post("/notifications/channels", d.SettingsH.SaveChannel)
 			priv.Post("/notifications/channels/{id}/test", d.SettingsH.TestChannel)
 			priv.Delete("/notifications/channels/{id}", d.SettingsH.DeleteChannel)

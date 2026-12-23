@@ -1,10 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Activity,
   Bell,
+  Check,
   CheckCircle2,
+  Copy,
+  Cpu,
   Database,
+  Download,
   Flame,
   KeyRound,
+  Lock,
   Moon,
   Network,
   Pause,
@@ -12,17 +18,20 @@ import {
   Play,
   Plus,
   Send,
+  ServerCog,
   Shield,
   ShieldCheck,
   Sliders,
+  Smartphone,
   Sun,
+  Thermometer,
   Trash2,
   X,
 } from 'lucide-react';
 import { api, type NotificationChannel, type SecurityModulesConfig } from '../lib/api';
 import { Badge, Button, Card, Input, Select } from '../components/ui/Primitives';
 
-type SettingsTab = 'general' | 'notifications' | 'system';
+type SettingsTab = 'general' | 'notifications' | 'account' | 'system';
 
 const EVENT_OPTIONS = [
   { key: 'alert.triggered', label: 'Alerte déclenchée', desc: 'CPU, RAM, Disque ou Load au-dessus du seuil' },
@@ -102,6 +111,20 @@ export function SettingsPage({
   const [savingSec, setSavingSec] = useState(false);
   const [secSavedMsg, setSecSavedMsg] = useState('');
 
+  // Compte & 2FA
+  const [curPwd, setCurPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [pwdBusy, setPwdBusy] = useState(false);
+  const [pwdMsg, setPwdMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [totpEnabled, setTotpEnabled] = useState(false);
+  const [totpSetup, setTotpSetup] = useState<{ secret: string; uri: string } | null>(null);
+  const [totpCode, setTotpCode] = useState('');
+  const [totpDisablePwd, setTotpDisablePwd] = useState('');
+  const [totpBusy, setTotpBusy] = useState(false);
+  const [totpMsg, setTotpMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [copiedSecret, setCopiedSecret] = useState(false);
+
   // Formulaire canal
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingHasSecret, setEditingHasSecret] = useState(false);
@@ -116,9 +139,10 @@ export function SettingsPage({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const load = async () => {
-    const res = await api.getSettings();
+    const [res, totpRes] = await Promise.all([api.getSettings(), api.totpStatus().catch(() => ({ enabled: false }))]);
     setRetention(res.retention);
     setChannels(res.channels || []);
+    setTotpEnabled(totpRes.enabled);
   };
 
   useEffect(() => {
@@ -262,10 +286,83 @@ export function SettingsPage({
         ? '•••••••• (laisser vide pour conserver)'
         : 'Token Bearer (optionnel)';
 
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdMsg(null);
+    if (newPwd.length < 10) {
+      setPwdMsg({ type: 'err', text: 'Le nouveau mot de passe doit contenir au moins 10 caractères.' });
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdMsg({ type: 'err', text: 'La confirmation ne correspond pas.' });
+      return;
+    }
+    setPwdBusy(true);
+    try {
+      await api.changePassword(curPwd, newPwd);
+      setCurPwd('');
+      setNewPwd('');
+      setConfirmPwd('');
+      setPwdMsg({ type: 'ok', text: 'Mot de passe mis à jour. Les autres sessions ont été déconnectées.' });
+    } catch (err) {
+      setPwdMsg({ type: 'err', text: err instanceof Error ? err.message : 'Modification impossible' });
+    } finally {
+      setPwdBusy(false);
+    }
+  };
+
+  const handleStartTOTP = async () => {
+    setTotpMsg(null);
+    setTotpBusy(true);
+    try {
+      const res = await api.totpSetup();
+      setTotpSetup(res);
+      setTotpCode('');
+    } catch (err) {
+      setTotpMsg({ type: 'err', text: err instanceof Error ? err.message : 'Erreur setup 2FA' });
+    } finally {
+      setTotpBusy(false);
+    }
+  };
+
+  const handleEnableTOTP = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTotpMsg(null);
+    setTotpBusy(true);
+    try {
+      await api.totpEnable(totpCode);
+      setTotpEnabled(true);
+      setTotpSetup(null);
+      setTotpCode('');
+      setTotpMsg({ type: 'ok', text: 'Double authentification (2FA TOTP) activée !' });
+    } catch (err) {
+      setTotpMsg({ type: 'err', text: err instanceof Error ? err.message : 'Code invalide' });
+    } finally {
+      setTotpBusy(false);
+    }
+  };
+
+  const handleDisableTOTP = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTotpMsg(null);
+    setTotpBusy(true);
+    try {
+      await api.totpDisable(totpDisablePwd);
+      setTotpEnabled(false);
+      setTotpDisablePwd('');
+      setTotpMsg({ type: 'ok', text: 'Double authentification désactivée.' });
+    } catch (err) {
+      setTotpMsg({ type: 'err', text: err instanceof Error ? err.message : 'Mot de passe incorrect' });
+    } finally {
+      setTotpBusy(false);
+    }
+  };
+
   const tabs: { key: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
     { key: 'general', label: 'Général & Modules', icon: Sliders },
     { key: 'notifications', label: 'Notifications', icon: Bell, badge: channels.filter((c) => c.enabled).length || undefined },
-    { key: 'system', label: 'Stockage & Système', icon: Database },
+    { key: 'account', label: 'Compte & 2FA', icon: Lock },
+    { key: 'system', label: 'Stockage & Backup', icon: Database },
   ];
 
   return (
@@ -410,6 +507,89 @@ export function SettingsPage({
                   checked={securityConfig.security_ports}
                   disabled={!securityConfig.security_enabled || savingSec}
                   onChange={(v) => void updateSecOption('security_ports', v)}
+                />
+              </div>
+            </div>
+          </Card>
+
+          <Card className="p-5 space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="h-9 w-9 rounded-xl bg-emerald-500/10 text-emerald-500 flex items-center justify-center shrink-0 mt-0.5">
+                  <Activity className="h-4 w-4" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-sm font-semibold">Module Matériel, Processus & Services</h2>
+                    <Badge tone={securityConfig.insights_enabled ? 'ok' : 'neutral'}>
+                      {securityConfig.insights_enabled ? 'Activé' : 'Désactivé'}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Indicateurs avancés dans la vue détaillée de chaque serveur (100 % lecture seule).
+                  </p>
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={securityConfig.insights_enabled}
+                disabled={savingSec}
+                onChange={(v) => void updateSecOption('insights_enabled', v)}
+              />
+            </div>
+
+            <div
+              className={`space-y-2.5 pt-2 border-t border-zinc-200/70 dark:border-zinc-800 transition-opacity ${
+                securityConfig.insights_enabled ? 'opacity-100' : 'opacity-45 pointer-events-none'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-4 rounded-xl border border-zinc-200/70 dark:border-zinc-800 p-3.5 bg-zinc-50/50 dark:bg-zinc-900/30">
+                <div className="flex items-start gap-3 min-w-0">
+                  <Thermometer className="h-4 w-4 text-rose-500 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold">Températures & Santé SMART des disques</div>
+                    <p className="text-[11px] text-zinc-500 mt-0.5">
+                      Sondes matérielles CPU/NVMe via sysfs + état SMART disques (si smartmontools + moenito-updater sont installés).
+                    </p>
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={securityConfig.insights_temps}
+                  disabled={!securityConfig.insights_enabled || savingSec}
+                  onChange={(v) => void updateSecOption('insights_temps', v)}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-4 rounded-xl border border-zinc-200/70 dark:border-zinc-800 p-3.5 bg-zinc-50/50 dark:bg-zinc-900/30">
+                <div className="flex items-start gap-3 min-w-0">
+                  <Cpu className="h-4 w-4 text-sky-500 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold">Top 5 Processus (CPU & RAM)</div>
+                    <p className="text-[11px] text-zinc-500 mt-0.5">
+                      Identifie immédiatement les processus les plus gourmands sans passer par SSH.
+                    </p>
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={securityConfig.insights_processes}
+                  disabled={!securityConfig.insights_enabled || savingSec}
+                  onChange={(v) => void updateSecOption('insights_processes', v)}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-4 rounded-xl border border-zinc-200/70 dark:border-zinc-800 p-3.5 bg-zinc-50/50 dark:bg-zinc-900/30">
+                <div className="flex items-start gap-3 min-w-0">
+                  <ServerCog className="h-4 w-4 text-violet-500 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold">Services système clés (systemd)</div>
+                    <p className="text-[11px] text-zinc-500 mt-0.5">
+                      Pastilles d’état actif/inactif pour Docker, SSH, Nginx, Samba, NetBird, PostgreSQL, etc.
+                    </p>
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={securityConfig.insights_services}
+                  disabled={!securityConfig.insights_enabled || savingSec}
+                  onChange={(v) => void updateSecOption('insights_services', v)}
                 />
               </div>
             </div>
@@ -628,9 +808,179 @@ export function SettingsPage({
         </Card>
       )}
 
-      {/* ONGLET 3 : STOCKAGE & SYSTÈME */}
+      {/* ONGLET 3 : COMPTE & 2FA */}
+      {tab === 'account' && (
+        <div className="space-y-5">
+          <Card className="p-5 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="h-9 w-9 rounded-xl bg-violet-500/10 text-violet-500 flex items-center justify-center shrink-0">
+                <Lock className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold">Changer le mot de passe administrateur</h2>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Haché avec Argon2id. Les autres sessions actives seront automatiquement fermées.
+                </p>
+              </div>
+            </div>
+
+            {pwdMsg && (
+              <div
+                className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                  pwdMsg.type === 'ok'
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                    : 'border-red-500/40 bg-red-500/10 text-red-500'
+                }`}
+              >
+                {pwdMsg.text}
+              </div>
+            )}
+
+            <form onSubmit={handleChangePassword} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-zinc-500 mb-1">Mot de passe actuel</label>
+                <Input type="password" value={curPwd} onChange={(e) => setCurPwd(e.target.value)} required autoComplete="current-password" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-500 mb-1">Nouveau (10 car. min.)</label>
+                <Input type="password" value={newPwd} onChange={(e) => setNewPwd(e.target.value)} required minLength={10} autoComplete="new-password" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-500 mb-1">Confirmer</label>
+                <Input type="password" value={confirmPwd} onChange={(e) => setConfirmPwd(e.target.value)} required minLength={10} autoComplete="new-password" />
+              </div>
+              <div className="sm:col-span-3 flex justify-end">
+                <Button type="submit" variant="primary" disabled={pwdBusy}>
+                  {pwdBusy ? 'Mise à jour…' : 'Mettre à jour le mot de passe'}
+                </Button>
+              </div>
+            </form>
+          </Card>
+
+          <Card className="p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="h-9 w-9 rounded-xl bg-emerald-500/10 text-emerald-500 flex items-center justify-center shrink-0">
+                  <Smartphone className="h-4 w-4" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-semibold">Double authentification (2FA TOTP)</h2>
+                    <Badge tone={totpEnabled ? 'ok' : 'neutral'}>{totpEnabled ? 'Activée' : 'Désactivée'}</Badge>
+                  </div>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Compatible Aegis, Bitwarden, Authy, Google Authenticator. Recommandé si MoeNito est exposé sur Internet.
+                  </p>
+                </div>
+              </div>
+              {!totpEnabled && !totpSetup && (
+                <Button variant="primary" size="sm" disabled={totpBusy} onClick={() => void handleStartTOTP()}>
+                  Activer la 2FA
+                </Button>
+              )}
+            </div>
+
+            {totpMsg && (
+              <div
+                className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                  totpMsg.type === 'ok'
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                    : 'border-red-500/40 bg-red-500/10 text-red-500'
+                }`}
+              >
+                {totpMsg.text}
+              </div>
+            )}
+
+            {totpSetup && !totpEnabled && (
+              <form onSubmit={handleEnableTOTP} className="space-y-3 rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 bg-zinc-50/50 dark:bg-zinc-900/40">
+                <p className="text-xs text-zinc-500">
+                  Ajoutez cette clé secrète dans votre application d’authentification (TOTP, 6 chiffres, 30s), puis saisissez le code généré :
+                </p>
+                <div className="flex items-center gap-2 rounded-lg bg-zinc-950 text-zinc-100 px-3 py-2 font-mono text-xs">
+                  <span className="flex-1 break-all select-all">{totpSetup.secret}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(totpSetup.secret);
+                      setCopiedSecret(true);
+                      setTimeout(() => setCopiedSecret(false), 2000);
+                    }}
+                    className="text-zinc-400 hover:text-white shrink-0"
+                    title="Copier la clé"
+                  >
+                    {copiedSecret ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-end gap-3">
+                  <div className="w-44">
+                    <label className="block text-xs font-medium text-zinc-500 mb-1">Code à 6 chiffres</label>
+                    <Input
+                      inputMode="numeric"
+                      maxLength={6}
+                      placeholder="123456"
+                      value={totpCode}
+                      onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      required
+                    />
+                  </div>
+                  <Button type="submit" variant="primary" size="sm" disabled={totpBusy}>
+                    Confirmer & activer
+                  </Button>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setTotpSetup(null)}>
+                    Annuler
+                  </Button>
+                </div>
+              </form>
+            )}
+
+            {totpEnabled && (
+              <form onSubmit={handleDisableTOTP} className="flex flex-wrap items-end gap-3 pt-2 border-t border-zinc-200/70 dark:border-zinc-800">
+                <div className="w-64">
+                  <label className="block text-xs font-medium text-zinc-500 mb-1">Mot de passe pour désactiver la 2FA</label>
+                  <Input
+                    type="password"
+                    value={totpDisablePwd}
+                    onChange={(e) => setTotpDisablePwd(e.target.value)}
+                    required
+                  />
+                </div>
+                <Button type="submit" variant="danger" size="sm" disabled={totpBusy}>
+                  Désactiver la 2FA
+                </Button>
+              </form>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* ONGLET 4 : STOCKAGE & BACKUP */}
       {tab === 'system' && (
         <div className="space-y-5">
+          <Card className="p-5 space-y-3">
+            <h2 className="text-sm font-semibold flex items-center gap-2">
+              <Download className="h-4 w-4 text-violet-500" />
+              Export & Sauvegarde MoeNito
+            </h2>
+            <p className="text-xs text-zinc-500">
+              Téléchargez votre configuration en JSON (règles d’alerte, réglages, canaux) ou une sauvegarde complète à chaud de la base SQLite.
+            </p>
+            <div className="flex flex-wrap gap-2.5 pt-1">
+              <a href="/api/v1/settings/export" download>
+                <Button variant="default" size="sm">
+                  <Download className="h-3.5 w-3.5" />
+                  Exporter la config (.json)
+                </Button>
+              </a>
+              <a href="/api/v1/settings/backup" download>
+                <Button variant="primary" size="sm">
+                  <Database className="h-3.5 w-3.5" />
+                  Sauvegarder la base (.db)
+                </Button>
+              </a>
+            </div>
+          </Card>
+
           <Card className="p-5 space-y-3">
             <h2 className="text-sm font-semibold flex items-center gap-2">
               <Database className="h-4 w-4 text-violet-500" />

@@ -34,6 +34,10 @@ export function App() {
     security_fail2ban: true,
     security_firewall: true,
     security_ports: true,
+    insights_enabled: true,
+    insights_temps: true,
+    insights_processes: true,
+    insights_services: true,
   });
   const [dark, setDark] = useState(() => {
     const saved = localStorage.getItem('moenito.theme');
@@ -92,6 +96,10 @@ export function App() {
         security_fail2ban: asBool('security_fail2ban'),
         security_firewall: asBool('security_firewall'),
         security_ports: asBool('security_ports'),
+        insights_enabled: asBool('insights_enabled'),
+        insights_temps: asBool('insights_temps'),
+        insights_processes: asBool('insights_processes'),
+        insights_services: asBool('insights_services'),
       });
     } catch {
       // ignore

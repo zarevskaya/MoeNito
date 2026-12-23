@@ -47,3 +47,8 @@ func (r *SessionRepo) PurgeExpired(ctx context.Context, now int64) error {
 	_, err := r.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at < ?`, now)
 	return err
 }
+
+func (r *SessionRepo) DeleteOtherSessions(ctx context.Context, userID int64, keepTokenHash string) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?`, userID, keepTokenHash)
+	return err
+}

@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"moenito/hub/internal/domain"
 	"moenito/hub/internal/repository"
+	"moenito/hub/internal/service/notifiers"
 )
 
 var (
@@ -23,6 +25,8 @@ var (
 	ErrInvalidCredentials = errors.New("invalid username or password")
 	ErrWeakPassword       = errors.New("password must be at least 10 characters")
 	ErrInvalidUsername    = errors.New("username must be 2 to 48 characters")
+	ErrTOTPRequired       = errors.New("totp code required")
+	ErrInvalidTOTP        = errors.New("invalid totp code")
 )
 
 const (
@@ -35,14 +39,16 @@ const (
 type AuthService struct {
 	users      *repository.UserRepo
 	sessions   *repository.SessionRepo
+	settings   *repository.SettingsRepo
+	cipher     *notifiers.SecretCipher
 	sessionTTL time.Duration
 }
 
-func NewAuthService(users *repository.UserRepo, sessions *repository.SessionRepo, ttl time.Duration) *AuthService {
+func NewAuthService(users *repository.UserRepo, sessions *repository.SessionRepo, ttl time.Duration, settings *repository.SettingsRepo, cipher *notifiers.SecretCipher) *AuthService {
 	if ttl <= 0 {
 		ttl = 7 * 24 * time.Hour
 	}
-	return &AuthService{users: users, sessions: sessions, sessionTTL: ttl}
+	return &AuthService{users: users, sessions: sessions, settings: settings, cipher: cipher, sessionTTL: ttl}
 }
 
 func (s *AuthService) NeedsSetup(ctx context.Context) (bool, error) {
@@ -81,7 +87,7 @@ func (s *AuthService) SetupAdmin(ctx context.Context, username, password, ip, ua
 	return u, token, nil
 }
 
-func (s *AuthService) Login(ctx context.Context, username, password, ip, ua string) (*domain.User, string, error) {
+func (s *AuthService) Login(ctx context.Context, username, password, totpCode, ip, ua string) (*domain.User, string, error) {
 	u, err := s.users.GetByUsername(ctx, strings.TrimSpace(username))
 	if err != nil {
 		return nil, "", err
@@ -89,12 +95,140 @@ func (s *AuthService) Login(ctx context.Context, username, password, ip, ua stri
 	if u == nil || !VerifyPassword(password, u.PasswordHash) {
 		return nil, "", ErrInvalidCredentials
 	}
+	if secret, enabled := s.getTOTPSecret(ctx); enabled {
+		if strings.TrimSpace(totpCode) == "" {
+			return nil, "", ErrTOTPRequired
+		}
+		if !VerifyTOTPCode(secret, totpCode, time.Now()) {
+			return nil, "", ErrInvalidTOTP
+		}
+	}
 	now := time.Now().Unix()
 	token, err := s.createSession(ctx, u.ID, ip, ua, now)
 	if err != nil {
 		return nil, "", err
 	}
 	return u, token, nil
+}
+
+func (s *AuthService) ChangePassword(ctx context.Context, currentPassword, newPassword, currentRawToken string) error {
+	if len(newPassword) < 10 || len(newPassword) > 256 {
+		return ErrWeakPassword
+	}
+	u, err := s.users.GetAdmin(ctx)
+	if err != nil || u == nil {
+		return ErrInvalidCredentials
+	}
+	if !VerifyPassword(currentPassword, u.PasswordHash) {
+		return ErrInvalidCredentials
+	}
+	hash, err := HashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	if err := s.users.UpdatePassword(ctx, u.ID, hash, time.Now().Unix()); err != nil {
+		return err
+	}
+	if strings.TrimSpace(currentRawToken) != "" {
+		_ = s.sessions.DeleteOtherSessions(ctx, u.ID, HashToken(currentRawToken))
+	}
+	return nil
+}
+
+func (s *AuthService) TOTPEnabled(ctx context.Context) bool {
+	_, enabled := s.getTOTPSecret(ctx)
+	return enabled
+}
+
+func (s *AuthService) BeginTOTPSetup(ctx context.Context) (secret, uri string, err error) {
+	if s.settings == nil || s.cipher == nil {
+		return "", "", errors.New("stockage TOTP indisponible")
+	}
+	u, err := s.users.GetAdmin(ctx)
+	if err != nil || u == nil {
+		return "", "", ErrInvalidCredentials
+	}
+	secret, err = GenerateTOTPSecret()
+	if err != nil {
+		return "", "", err
+	}
+	enc, err := s.cipher.Encrypt("admin_totp_pending", secret)
+	if err != nil {
+		return "", "", err
+	}
+	if err := s.settings.Set(ctx, "admin_totp_pending", enc, time.Now().Unix()); err != nil {
+		return "", "", err
+	}
+	return secret, FormatTOTPURI(u.Username, secret), nil
+}
+
+func (s *AuthService) ConfirmTOTPEnable(ctx context.Context, code string) error {
+	if s.settings == nil || s.cipher == nil {
+		return errors.New("stockage TOTP indisponible")
+	}
+	all, err := s.settings.GetAll(ctx)
+	if err != nil {
+		return err
+	}
+	var encPending string
+	if raw, ok := all["admin_totp_pending"]; ok {
+		_ = json.Unmarshal(raw, &encPending)
+	}
+	if encPending == "" {
+		return errors.New("aucune configuration 2FA en attente")
+	}
+	secret, err := s.cipher.Decrypt("admin_totp_pending", encPending)
+	if err != nil {
+		return errors.New("secret 2FA invalide")
+	}
+	if !VerifyTOTPCode(secret, code, time.Now()) {
+		return ErrInvalidTOTP
+	}
+	encFinal, err := s.cipher.Encrypt("admin_totp_secret", secret)
+	if err != nil {
+		return err
+	}
+	now := time.Now().Unix()
+	if err := s.settings.Set(ctx, "admin_totp_secret", encFinal, now); err != nil {
+		return err
+	}
+	_ = s.settings.Set(ctx, "admin_totp_pending", "", now)
+	return nil
+}
+
+func (s *AuthService) DisableTOTP(ctx context.Context, password string) error {
+	if s.settings == nil {
+		return errors.New("stockage TOTP indisponible")
+	}
+	u, err := s.users.GetAdmin(ctx)
+	if err != nil || u == nil || !VerifyPassword(password, u.PasswordHash) {
+		return ErrInvalidCredentials
+	}
+	now := time.Now().Unix()
+	_ = s.settings.Set(ctx, "admin_totp_pending", "", now)
+	return s.settings.Set(ctx, "admin_totp_secret", "", now)
+}
+
+func (s *AuthService) getTOTPSecret(ctx context.Context) (string, bool) {
+	if s.settings == nil || s.cipher == nil {
+		return "", false
+	}
+	all, err := s.settings.GetAll(ctx)
+	if err != nil {
+		return "", false
+	}
+	var enc string
+	if raw, ok := all["admin_totp_secret"]; ok {
+		_ = json.Unmarshal(raw, &enc)
+	}
+	if strings.TrimSpace(enc) == "" {
+		return "", false
+	}
+	secret, err := s.cipher.Decrypt("admin_totp_secret", enc)
+	if err != nil || strings.TrimSpace(secret) == "" {
+		return "", false
+	}
+	return secret, true
 }
 
 func (s *AuthService) Authenticate(ctx context.Context, rawToken string) (*domain.User, error) {

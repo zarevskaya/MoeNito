@@ -119,11 +119,52 @@ export interface SecurityInfo {
   checked_at: number;
 }
 
+export interface TempSensor {
+  label: string;
+  temp_c: number;
+}
+
+export interface SmartDisk {
+  device: string;
+  model?: string;
+  health: 'PASSED' | 'FAILED' | 'UNKNOWN';
+  temp_c?: number;
+  power_on_hours?: number;
+  reallocated?: number;
+}
+
+export interface ProcStat {
+  pid: number;
+  name: string;
+  cpu_pct: number;
+  mem_mb: number;
+}
+
+export interface ServiceStat {
+  name: string;
+  label: string;
+  active: boolean;
+}
+
+export interface InsightsInfo {
+  temps?: TempSensor[];
+  max_temp_c?: number;
+  smart?: SmartDisk[];
+  top_cpu?: ProcStat[];
+  top_mem?: ProcStat[];
+  services?: ServiceStat[];
+  checked_at: number;
+}
+
 export interface SecurityModulesConfig {
   security_enabled: boolean;
   security_fail2ban: boolean;
   security_firewall: boolean;
   security_ports: boolean;
+  insights_enabled: boolean;
+  insights_temps: boolean;
+  insights_processes: boolean;
+  insights_services: boolean;
 }
 
 export interface Agent {
@@ -145,6 +186,7 @@ export interface Agent {
   extensions?: {
     os_updates?: OSUpdatesInfo;
     security?: SecurityInfo;
+    insights?: InsightsInfo;
     [key: string]: unknown;
   };
 }
@@ -167,7 +209,17 @@ export interface MetricPoint {
 export interface AlertRule {
   id: string;
   agent_id: string | null;
-  metric: 'cpu_pct' | 'mem_pct' | 'disk_used_pct' | 'load_1' | 'offline';
+  metric:
+    | 'cpu_pct'
+    | 'mem_pct'
+    | 'disk_used_pct'
+    | 'load_1'
+    | 'offline'
+    | 'temp_max'
+    | 'docker_unhealthy'
+    | 'os_security_updates'
+    | 'os_reboot_required'
+    | 'fail2ban_down';
   operator: 'gt' | 'gte' | 'lt' | 'lte';
   threshold: number;
   for_seconds: number;
@@ -216,7 +268,9 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Erreur HTTP ${res.status}`);
+    const err = new Error(data.error || `Erreur HTTP ${res.status}`) as Error & { totpRequired?: boolean };
+    if (data.totp_required) err.totpRequired = true;
+    throw err;
   }
   return data as T;
 }
@@ -224,8 +278,15 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 export const api = {
   authStatus: () => req<AuthStatus>('GET', '/api/v1/auth/status'),
   setup: (username: string, password: string) => req('POST', '/api/v1/auth/setup', { username, password }),
-  login: (username: string, password: string) => req('POST', '/api/v1/auth/login', { username, password }),
+  login: (username: string, password: string, totp_code?: string) =>
+    req('POST', '/api/v1/auth/login', { username, password, ...(totp_code ? { totp_code } : {}) }),
   logout: () => req('POST', '/api/v1/auth/logout'),
+  changePassword: (current_password: string, new_password: string) =>
+    req<{ ok: boolean }>('POST', '/api/v1/auth/password', { current_password, new_password }),
+  totpStatus: () => req<{ enabled: boolean }>('GET', '/api/v1/auth/totp/status'),
+  totpSetup: () => req<{ secret: string; uri: string }>('POST', '/api/v1/auth/totp/setup'),
+  totpEnable: (code: string) => req<{ ok: boolean }>('POST', '/api/v1/auth/totp/enable', { code }),
+  totpDisable: (password: string) => req<{ ok: boolean }>('POST', '/api/v1/auth/totp/disable', { password }),
 
   listAgents: () => req<{ agents: Agent[] }>('GET', '/api/v1/agents'),
   createAgent: (name: string) => req<{ agent: Agent; token: string; compose_snippet: string }>('POST', '/api/v1/agents', { name }),

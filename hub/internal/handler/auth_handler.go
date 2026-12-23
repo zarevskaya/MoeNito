@@ -75,20 +75,105 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		TOTPCode string `json:"totp_code"`
 	}
 	if err := decodeJSON(r, &body, 8<<10); err != nil {
 		writeErr(w, http.StatusBadRequest, "Requête JSON invalide")
 		return
 	}
-	u, token, err := h.auth.Login(r.Context(), body.Username, body.Password, ip, r.UserAgent())
+	u, token, err := h.auth.Login(r.Context(), body.Username, body.Password, body.TOTPCode, ip, r.UserAgent())
 	if err != nil {
+		if errors.Is(err, service.ErrTOTPRequired) {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{
+				"error":         "Code 2FA requis",
+				"totp_required": true,
+			})
+			return
+		}
 		h.limiter.fail(ip)
+		if errors.Is(err, service.ErrInvalidTOTP) {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{
+				"error":         "Code 2FA invalide",
+				"totp_required": true,
+			})
+			return
+		}
 		writeErr(w, http.StatusUnauthorized, "Identifiants incorrects")
 		return
 	}
 	h.limiter.reset(ip)
 	setSessionCookie(w, r, h.cfg, token)
 	writeJSON(w, http.StatusOK, map[string]any{"user": u})
+}
+
+func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if err := decodeJSON(r, &body, 8<<10); err != nil {
+		writeErr(w, http.StatusBadRequest, "Requête JSON invalide")
+		return
+	}
+	rawTok := ""
+	if c, err := r.Cookie(sessionCookieName); err == nil {
+		rawTok = c.Value
+	}
+	if err := h.auth.ChangePassword(r.Context(), body.CurrentPassword, body.NewPassword, rawTok); err != nil {
+		switch {
+		case errors.Is(err, service.ErrWeakPassword):
+			writeErr(w, http.StatusBadRequest, "Le nouveau mot de passe doit contenir au moins 10 caractères")
+		case errors.Is(err, service.ErrInvalidCredentials):
+			writeErr(w, http.StatusUnauthorized, "Mot de passe actuel incorrect")
+		default:
+			writeErr(w, http.StatusInternalServerError, "Modification impossible")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (h *AuthHandler) TOTPStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{"enabled": h.auth.TOTPEnabled(r.Context())})
+}
+
+func (h *AuthHandler) TOTPSetup(w http.ResponseWriter, r *http.Request) {
+	secret, uri, err := h.auth.BeginTOTPSetup(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"secret": secret, "uri": uri})
+}
+
+func (h *AuthHandler) TOTPEnable(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := decodeJSON(r, &body, 4<<10); err != nil {
+		writeErr(w, http.StatusBadRequest, "Requête JSON invalide")
+		return
+	}
+	if err := h.auth.ConfirmTOTPEnable(r.Context(), body.Code); err != nil {
+		writeErr(w, http.StatusBadRequest, "Code 2FA invalide")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (h *AuthHandler) TOTPDisable(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := decodeJSON(r, &body, 4<<10); err != nil {
+		writeErr(w, http.StatusBadRequest, "Requête JSON invalide")
+		return
+	}
+	if err := h.auth.DisableTOTP(r.Context(), body.Password); err != nil {
+		writeErr(w, http.StatusUnauthorized, "Mot de passe incorrect")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {

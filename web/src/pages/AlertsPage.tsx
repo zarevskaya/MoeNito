@@ -9,8 +9,15 @@ const METRICS: Record<AlertRule['metric'], string> = {
   mem_pct: 'RAM (%)',
   disk_used_pct: 'Disque (%)',
   load_1: 'Load Average (1m)',
+  temp_max: 'Température max (°C)',
   offline: 'Serveur hors ligne',
+  docker_unhealthy: 'Conteneurs Docker arrêtés / unhealthy',
+  os_security_updates: 'Mises à jour de sécurité OS',
+  os_reboot_required: 'Redémarrage système requis',
+  fail2ban_down: 'Fail2ban inactif ou absent',
 };
+
+const BINARY_METRICS = new Set<AlertRule['metric']>(['offline', 'os_reboot_required', 'fail2ban_down']);
 
 export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: () => void }) {
   const [rules, setRules] = useState<AlertRule[]>([]);
@@ -31,14 +38,23 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
     load();
   }, []);
 
+  const onMetricChange = (next: AlertRule['metric']) => {
+    setMetric(next);
+    if (next === 'temp_max') setThreshold('80');
+    else if (next === 'docker_unhealthy' || next === 'os_security_updates') setThreshold('0');
+    else if (next === 'cpu_pct' || next === 'mem_pct') setThreshold('90');
+    else if (next === 'disk_used_pct') setThreshold('85');
+    else if (next === 'load_1') setThreshold('4');
+  };
+
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
     await api.createRule({
       agent_id: agentId || null,
       metric,
       operator: 'gt',
-      threshold: metric === 'offline' ? 0 : Number(threshold) || 90,
-      for_seconds: Number(forSec) || 120,
+      threshold: BINARY_METRICS.has(metric) ? 0 : Number(threshold) || 0,
+      for_seconds: Number(forSec) || 60,
     });
     load();
   };
@@ -61,13 +77,13 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
           </div>
           <div>
             <label className="block text-xs text-zinc-500 mb-1">Métrique</label>
-            <Select className="w-full" value={metric} onChange={(e) => setMetric(e.target.value as AlertRule['metric'])}>
+            <Select className="w-full" value={metric} onChange={(e) => onMetricChange(e.target.value as AlertRule['metric'])}>
               {Object.entries(METRICS).map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
             </Select>
           </div>
           <div>
             <label className="block text-xs text-zinc-500 mb-1">Seuil (&gt;)</label>
-            <Input type="number" step="0.1" disabled={metric === 'offline'} value={threshold} onChange={(e) => setThreshold(e.target.value)} />
+            <Input type="number" step="0.1" disabled={BINARY_METRICS.has(metric)} value={threshold} onChange={(e) => setThreshold(e.target.value)} />
           </div>
           <div>
             <label className="block text-xs text-zinc-500 mb-1">Pendant (secondes)</label>
@@ -94,8 +110,8 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
               <div key={ru.id} className="p-4 flex flex-wrap items-center justify-between gap-2 text-sm">
                 <div className="flex items-center gap-2 flex-wrap">
                   <Badge tone="accent">{target}</Badge>
-                  <span className="font-medium">{METRICS[ru.metric]}</span>
-                  {ru.metric !== 'offline' && <span className="font-mono text-xs text-zinc-500">&gt; {ru.threshold}</span>}
+                  <span className="font-medium">{METRICS[ru.metric] || ru.metric}</span>
+                  {!BINARY_METRICS.has(ru.metric) && <span className="font-mono text-xs text-zinc-500">&gt; {ru.threshold}</span>}
                   <span className="text-xs text-zinc-500">pendant {ru.for_seconds}s</span>
                 </div>
                 <div className="flex items-center gap-2">
