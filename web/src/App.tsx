@@ -228,14 +228,8 @@ export function App() {
         (a.extensions?.os_updates?.available || 0) > 0,
     );
     if (eligible.length === 0) return;
-    const names = eligible.map((a) => a.name).join(', ');
-    if (!window.confirm(`Lancer la mise à jour système sur ${eligible.length} serveur${eligible.length > 1 ? 's' : ''} (${names}) ?`)) {
-      return;
-    }
     setOSError('');
     await Promise.all(eligible.map((ag) => startOSAction(ag, 'os_upgrade', false)));
-    setNav('updates');
-    setSelectedAgentId(null);
     if (eligible.length === 1) {
       setModalJobAgentId(eligible[0].id);
     }
@@ -326,7 +320,11 @@ export function App() {
           onOpenJobModal={(id) => setModalJobAgentId(id)}
         />
       ) : nav === 'nodes' ? (
-        <NodesPage agents={agents} onChanged={loadAgents} />
+        <NodesPage
+          agents={agents}
+          onChanged={loadAgents}
+          onSelectAgent={(id) => setSelectedAgentId(id)}
+        />
       ) : nav === 'alerts' ? (
         <AlertsPage agents={agents} onRefresh={loadFiring} />
       ) : (

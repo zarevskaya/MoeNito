@@ -10,6 +10,7 @@ import {
   Power,
   RefreshCw,
   Server,
+  Sparkles,
   Terminal,
 } from 'lucide-react';
 import type { Agent } from '../lib/api';
@@ -36,7 +37,7 @@ export function DashboardPage({
   onOpenUpdates: () => void;
   onCheckAll: () => void;
   onUpgradeAll: () => void;
-  onStartAction: (ag: Agent, action: 'os_check' | 'os_upgrade', openModal?: boolean) => void;
+  onStartAction: (ag: Agent, action: 'os_check' | 'os_upgrade' | 'os_autoremove', openModal?: boolean) => void;
   onRequestReboot: (ag: Agent) => void;
   onOpenJobModal: (agentId: string) => void;
 }) {
@@ -245,6 +246,17 @@ export function DashboardPage({
                             >
                               <Download className="h-3.5 w-3.5" />
                               Mettre à jour
+                            </Button>
+                          )}
+                          {!isRunning && canUpgrade && upd && upd.available === 0 && (upd.autoremovable || 0) > 0 && (
+                            <Button
+                              variant="default"
+                              size="sm"
+                              onClick={() => onStartAction(a, 'os_autoremove', true)}
+                              title="Nettoyer les anciens paquets (apt autoremove)"
+                            >
+                              <Sparkles className="h-3.5 w-3.5" />
+                              Nettoyer ({upd.autoremovable})
                             </Button>
                           )}
                           {!isRunning && canUpgrade && upd?.reboot_required && (
