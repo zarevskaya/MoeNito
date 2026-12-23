@@ -137,6 +137,40 @@ export function App() {
 
   useLiveStream(!!auth?.authenticated, onMetrics, onStatus, onOSJobLog, onOSJobResult);
 
+  // Secours polling 2.5s tant qu'un job OS tourne : garantit la fin même si une frame SSE est manquée
+  useEffect(() => {
+    const running = Object.values(jobsByAgent).filter((j) => j.status === 'running');
+    if (running.length === 0) return;
+    const id = setInterval(async () => {
+      for (const rj of running) {
+        try {
+          const res = await api.listOSJobs(rj.agentId);
+          const match = (res.jobs || []).find((j) => j.id === rj.jobId);
+          if (match && match.status !== 'running') {
+            const logLines = match.logs ? match.logs.split('\n').filter((l) => l.length > 0) : rj.lines;
+            setJobsByAgent((prev) => {
+              const cur = prev[rj.agentId];
+              if (!cur || cur.jobId !== rj.jobId || cur.status !== 'running') return prev;
+              return {
+                ...prev,
+                [rj.agentId]: {
+                  ...cur,
+                  status: match.status,
+                  error: match.error || undefined,
+                  lines: logLines.length > cur.lines.length ? logLines : cur.lines,
+                },
+              };
+            });
+            void loadAgents();
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }, 2500);
+    return () => clearInterval(id);
+  }, [jobsByAgent, loadAgents]);
+
   const startOSAction = useCallback(
     async (ag: Agent, action: 'os_check' | 'os_upgrade' | 'os_reboot', openModal = true) => {
       setOSError('');

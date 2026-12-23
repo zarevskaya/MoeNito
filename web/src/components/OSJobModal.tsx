@@ -73,6 +73,19 @@ export function OSJobModal({
           <div ref={logEndRef} />
         </div>
 
+        {job.status === 'ok' && !job.osUpdates?.reboot_required && job.action !== 'os_reboot' && (
+          <div className="px-5 py-3 bg-emerald-500/10 border-t border-emerald-500/30 text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>
+              {job.action === 'os_check'
+                ? job.osUpdates && job.osUpdates.available > 0
+                  ? `Vérification terminée : ${job.osUpdates.available} paquet${job.osUpdates.available > 1 ? 's' : ''} disponible${job.osUpdates.available > 1 ? 's' : ''}.`
+                  : 'Vérification terminée : le système est à jour.'
+                : 'Mise à jour système terminée avec succès.'}
+            </span>
+          </div>
+        )}
+
         {job.status === 'error' && job.error && (
           <div className="px-5 py-3 bg-red-500/10 border-t border-red-500/30 text-xs text-red-400">
             Erreur : {job.error}

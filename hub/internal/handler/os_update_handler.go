@@ -152,10 +152,12 @@ def handle_client(conn):
 
         proc = subprocess.Popen(
             COMMANDS[action],
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
+            close_fds=True,
             env=env,
         )
         assert proc.stdout is not None
@@ -163,8 +165,10 @@ def handle_client(conn):
             send_msg(conn, {"type": "log", "line": line.rstrip("\r\n")})
         rc = proc.wait()
         if rc == 0:
+            send_msg(conn, {"type": "log", "line": "✓ Opération terminée avec succès."})
             send_msg(conn, {"type": "done", "ok": True})
         else:
+            send_msg(conn, {"type": "log", "line": f"✗ Échec (code de sortie {rc})."})
             send_msg(conn, {"type": "done", "ok": False, "error": f"code de sortie {rc}"})
     except Exception as exc:
         send_msg(conn, {"type": "done", "ok": False, "error": str(exc)})
