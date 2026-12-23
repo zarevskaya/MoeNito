@@ -1,7 +1,8 @@
 # Binaries & build outputs
-bin/
-dist/
-hub/web/dist/
+/bin/
+/dist/
+hub/web/dist/*
+!hub/web/dist/.gitkeep
 *.exe
 *.out
 *.test
