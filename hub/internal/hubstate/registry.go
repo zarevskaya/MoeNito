@@ -3,6 +3,7 @@ package hubstate
 import (
 	"encoding/json"
 	"sync"
+	"time"
 
 	"moenito/shared/model"
 )
@@ -77,6 +78,7 @@ func (r *Registry) SetExtension(agentID, name string, raw json.RawMessage) {
 	r.Broadcast("metrics", LiveSnapshot{
 		AgentID:    agentID,
 		Status:     "online",
+		TS:         time.Now().Unix(),
 		System:     sys,
 		Extensions: extsCopy,
 	})

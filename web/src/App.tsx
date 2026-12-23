@@ -2,10 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, type Agent, type AuthStatus } from './lib/api';
 import { useLiveStream, type LiveMetricsEvent, type OSJobLogEvent, type OSJobResultEvent } from './lib/sse';
 import { AppShell, type NavKey } from './components/layout/AppShell';
+import { OSJobModal, RebootConfirmModal, type ActiveOSJobState } from './components/OSJobModal';
 import { AuthPage } from './pages/AuthPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { ServerDetailPage } from './pages/ServerDetailPage';
-import { UpdatesPage, type ActiveOSJobState } from './pages/UpdatesPage';
+import { UpdatesPage } from './pages/UpdatesPage';
 import { NodesPage } from './pages/NodesPage';
 import { AlertsPage } from './pages/AlertsPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -16,7 +17,12 @@ export function App() {
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [firingCount, setFiringCount] = useState(0);
-  const [activeOSJob, setActiveOSJob] = useState<ActiveOSJobState | null>(null);
+  const [jobsByAgent, setJobsByAgent] = useState<Record<string, ActiveOSJobState>>({});
+  const [modalJobAgentId, setModalJobAgentId] = useState<string | null>(null);
+  const [osError, setOSError] = useState('');
+  const [rebootConfirm, setRebootConfirm] = useState<Agent | null>(null);
+  const [rebootBusy, setRebootBusy] = useState(false);
+  const [rebootingAgent, setRebootingAgent] = useState<{ id: string; name: string; sawOffline: boolean } | null>(null);
   const [dark, setDark] = useState(() => {
     const saved = localStorage.getItem('moenito.theme');
     return saved ? saved === 'dark' : true;
@@ -26,6 +32,16 @@ export function App() {
     document.documentElement.classList.toggle('dark', dark);
     localStorage.setItem('moenito.theme', dark ? 'dark' : 'light');
   }, [dark]);
+
+  // Suivi du retour en ligne après un redémarrage
+  useEffect(() => {
+    if (!rebootingAgent) return;
+    const ag = agents.find((a) => a.id === rebootingAgent.id);
+    if (!ag) return;
+    if (ag.status === 'offline' && !rebootingAgent.sawOffline) {
+      setRebootingAgent({ ...rebootingAgent, sawOffline: true });
+    }
+  }, [agents, rebootingAgent]);
 
   const loadAuth = useCallback(async () => {
     try {
@@ -71,7 +87,7 @@ export function App() {
           ? {
               ...a,
               status: 'online',
-              last_seen_at: ev.ts,
+              last_seen_at: ev.ts || a.last_seen_at,
               latest: ev.system ?? a.latest,
               extensions: ev.extensions ?? a.extensions,
             }
@@ -87,17 +103,27 @@ export function App() {
   }, []);
 
   const onOSJobLog = useCallback((ev: OSJobLogEvent) => {
-    setActiveOSJob((prev) =>
-      prev && prev.jobId === ev.job_id ? { ...prev, lines: [...prev.lines, ev.line] } : prev,
-    );
+    setJobsByAgent((prev) => {
+      const cur = prev[ev.agent_id];
+      if (!cur || cur.jobId !== ev.job_id) return prev;
+      return { ...prev, [ev.agent_id]: { ...cur, lines: [...cur.lines, ev.line] } };
+    });
   }, []);
 
   const onOSJobResult = useCallback((ev: OSJobResultEvent) => {
-    setActiveOSJob((prev) =>
-      prev && prev.jobId === ev.job_id
-        ? { ...prev, status: ev.status, error: ev.error, osUpdates: ev.os_updates }
-        : prev,
-    );
+    setJobsByAgent((prev) => {
+      const cur = prev[ev.agent_id];
+      if (!cur || cur.jobId !== ev.job_id) return prev;
+      return {
+        ...prev,
+        [ev.agent_id]: {
+          ...cur,
+          status: ev.status,
+          error: ev.error,
+          osUpdates: ev.os_updates,
+        },
+      };
+    });
     if (ev.os_updates) {
       setAgents((prev) =>
         prev.map((a) =>
@@ -110,6 +136,86 @@ export function App() {
   }, []);
 
   useLiveStream(!!auth?.authenticated, onMetrics, onStatus, onOSJobLog, onOSJobResult);
+
+  const startOSAction = useCallback(
+    async (ag: Agent, action: 'os_check' | 'os_upgrade' | 'os_reboot', openModal = true) => {
+      setOSError('');
+      try {
+        const res =
+          action === 'os_check'
+            ? await api.osCheck(ag.id)
+            : action === 'os_upgrade'
+              ? await api.osUpgrade(ag.id)
+              : await api.osReboot(ag.id);
+
+        setJobsByAgent((prev) => ({
+          ...prev,
+          [ag.id]: {
+            jobId: res.job.id,
+            agentId: ag.id,
+            agentName: ag.name,
+            action,
+            status: 'running',
+            lines: [],
+            startedAt: Date.now(),
+          },
+        }));
+        if (openModal) {
+          setModalJobAgentId(ag.id);
+        }
+        return true;
+      } catch (err) {
+        setOSError(`${ag.name} : ${err instanceof Error ? err.message : 'erreur'}`);
+        return false;
+      }
+    },
+    [],
+  );
+
+  const checkAllOS = useCallback(async () => {
+    setOSError('');
+    const eligible = agents.filter(
+      (a) => a.status === 'online' && a.capabilities?.includes('os_upgrade'),
+    );
+    if (eligible.length === 0) return;
+    await Promise.all(eligible.map((ag) => startOSAction(ag, 'os_check', false)));
+    if (eligible.length === 1) {
+      setModalJobAgentId(eligible[0].id);
+    }
+  }, [agents, startOSAction]);
+
+  const upgradeAllOS = useCallback(async () => {
+    const eligible = agents.filter(
+      (a) =>
+        a.status === 'online' &&
+        a.capabilities?.includes('os_upgrade') &&
+        (a.extensions?.os_updates?.available || 0) > 0,
+    );
+    if (eligible.length === 0) return;
+    const names = eligible.map((a) => a.name).join(', ');
+    if (!window.confirm(`Lancer la mise à jour système sur ${eligible.length} serveur${eligible.length > 1 ? 's' : ''} (${names}) ?`)) {
+      return;
+    }
+    setOSError('');
+    await Promise.all(eligible.map((ag) => startOSAction(ag, 'os_upgrade', false)));
+    setNav('updates');
+    setSelectedAgentId(null);
+    if (eligible.length === 1) {
+      setModalJobAgentId(eligible[0].id);
+    }
+  }, [agents, startOSAction]);
+
+  const confirmReboot = useCallback(async () => {
+    if (!rebootConfirm) return;
+    const ag = rebootConfirm;
+    setRebootBusy(true);
+    const ok = await startOSAction(ag, 'os_reboot', true);
+    setRebootBusy(false);
+    setRebootConfirm(null);
+    if (ok) {
+      setRebootingAgent({ id: ag.id, name: ag.name, sawOffline: false });
+    }
+  }, [rebootConfirm, startOSAction]);
 
   if (!auth) {
     return (
@@ -124,6 +230,7 @@ export function App() {
   }
 
   const selectedAgent = selectedAgentId ? agents.find((a) => a.id === selectedAgentId) ?? null : null;
+  const modalJob = modalJobAgentId ? jobsByAgent[modalJobAgentId] ?? null : null;
   const updatesCount = agents.filter(
     (a) => (a.extensions?.os_updates?.available || 0) > 0 || a.extensions?.os_updates?.reboot_required,
   ).length;
@@ -158,15 +265,29 @@ export function App() {
       ) : nav === 'dashboard' ? (
         <DashboardPage
           agents={agents}
+          jobsByAgent={jobsByAgent}
           onSelectAgent={(id) => setSelectedAgentId(id)}
           onAddNode={() => setNav('nodes')}
+          onOpenUpdates={() => setNav('updates')}
+          onCheckAll={() => void checkAllOS()}
+          onUpgradeAll={() => void upgradeAllOS()}
+          onStartAction={(ag, action, open) => void startOSAction(ag, action, open)}
+          onRequestReboot={(ag) => setRebootConfirm(ag)}
+          onOpenJobModal={(id) => setModalJobAgentId(id)}
         />
       ) : nav === 'updates' ? (
         <UpdatesPage
           agents={agents}
-          activeJob={activeOSJob}
-          onStartJob={(j) => setActiveOSJob(j)}
-          onCloseJob={() => setActiveOSJob(null)}
+          jobsByAgent={jobsByAgent}
+          errorMsg={osError}
+          onClearError={() => setOSError('')}
+          rebootingAgent={rebootingAgent}
+          onClearRebooting={() => setRebootingAgent(null)}
+          onStartAction={(ag, action, open) => void startOSAction(ag, action, open)}
+          onCheckAll={() => void checkAllOS()}
+          onUpgradeAll={() => void upgradeAllOS()}
+          onRequestReboot={(ag) => setRebootConfirm(ag)}
+          onOpenJobModal={(id) => setModalJobAgentId(id)}
         />
       ) : nav === 'nodes' ? (
         <NodesPage agents={agents} onChanged={loadAgents} />
@@ -174,6 +295,27 @@ export function App() {
         <AlertsPage agents={agents} onRefresh={loadFiring} />
       ) : (
         <SettingsPage dark={dark} onToggleTheme={() => setDark((d) => !d)} />
+      )}
+
+      {modalJob && (
+        <OSJobModal
+          job={modalJob}
+          onClose={() => setModalJobAgentId(null)}
+          onRequestReboot={(agentId) => {
+            const ag = agents.find((a) => a.id === agentId);
+            setModalJobAgentId(null);
+            if (ag) setRebootConfirm(ag);
+          }}
+        />
+      )}
+
+      {rebootConfirm && (
+        <RebootConfirmModal
+          agent={rebootConfirm}
+          busy={rebootBusy}
+          onCancel={() => setRebootConfirm(null)}
+          onConfirm={() => void confirmReboot()}
+        />
       )}
     </AppShell>
   );

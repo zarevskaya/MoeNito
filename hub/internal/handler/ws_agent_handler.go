@@ -85,7 +85,12 @@ func (h *WSAgentHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.state.RegisterSender(ag.ID, sendRaw)
-	defer h.state.UnregisterSender(ag.ID)
+	defer func() {
+		h.state.UnregisterSender(ag.ID)
+		if h.osUpd != nil {
+			h.osUpd.OnAgentDisconnected(r.Context(), ag.ID)
+		}
+	}()
 
 	h.log.Info("agent connected", "agent_id", ag.ID, "name", ag.Name, "hostname", ag.Hostname)
 

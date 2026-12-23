@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -14,103 +14,42 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import { api, type Agent, type OSUpdateJob, type OSUpdatesInfo } from '../lib/api';
+import { api, type Agent, type OSUpdateJob } from '../lib/api';
+import type { ActiveOSJobState } from '../components/OSJobModal';
 import { Badge, Button, Card } from '../components/ui/Primitives';
-
-export interface ActiveOSJobState {
-  jobId: string;
-  agentId: string;
-  agentName: string;
-  action: 'os_check' | 'os_upgrade' | 'os_reboot';
-  status: 'running' | 'ok' | 'error';
-  lines: string[];
-  error?: string;
-  osUpdates?: OSUpdatesInfo;
-  startedAt: number;
-}
 
 export function UpdatesPage({
   agents,
-  activeJob,
-  onStartJob,
-  onCloseJob,
+  jobsByAgent,
+  errorMsg,
+  onClearError,
+  rebootingAgent,
+  onClearRebooting,
+  onStartAction,
+  onCheckAll,
+  onUpgradeAll,
+  onRequestReboot,
+  onOpenJobModal,
 }: {
   agents: Agent[];
-  activeJob: ActiveOSJobState | null;
-  onStartJob: (job: ActiveOSJobState) => void;
-  onCloseJob: () => void;
+  jobsByAgent: Record<string, ActiveOSJobState>;
+  errorMsg: string;
+  onClearError: () => void;
+  rebootingAgent: { id: string; name: string; sawOffline: boolean } | null;
+  onClearRebooting: () => void;
+  onStartAction: (ag: Agent, action: 'os_check' | 'os_upgrade', openModal?: boolean) => void;
+  onCheckAll: () => void;
+  onUpgradeAll: () => void;
+  onRequestReboot: (ag: Agent) => void;
+  onOpenJobModal: (agentId: string) => void;
 }) {
-  const [busyAgent, setBusyAgent] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState('');
   const [setupAgent, setSetupAgent] = useState<Agent | null>(null);
   const [copied, setCopied] = useState(false);
-  const [rebootConfirm, setRebootConfirm] = useState<Agent | null>(null);
-  const [rebootingAgent, setRebootingAgent] = useState<{ id: string; name: string; sawOffline: boolean } | null>(null);
   const [historyAgent, setHistoryAgent] = useState<Agent | null>(null);
   const [historyJobs, setHistoryJobs] = useState<OSUpdateJob[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
-  const logEndRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeJob?.lines.length]);
-
-  // Suivi du retour en ligne après un redémarrage
-  useEffect(() => {
-    if (!rebootingAgent) return;
-    const ag = agents.find((a) => a.id === rebootingAgent.id);
-    if (!ag) return;
-    if (ag.status === 'offline' && !rebootingAgent.sawOffline) {
-      setRebootingAgent({ ...rebootingAgent, sawOffline: true });
-    }
-  }, [agents, rebootingAgent]);
 
   const installCmd = `curl -fsSL ${window.location.origin}/install-updater.sh | sudo sh`;
-
-  const triggerAction = async (ag: Agent, action: 'os_check' | 'os_upgrade' | 'os_reboot') => {
-    setErrorMsg('');
-    setBusyAgent(ag.id);
-    try {
-      const res =
-        action === 'os_check'
-          ? await api.osCheck(ag.id)
-          : action === 'os_upgrade'
-            ? await api.osUpgrade(ag.id)
-            : await api.osReboot(ag.id);
-
-      if (action === 'os_reboot') {
-        setRebootConfirm(null);
-        setRebootingAgent({ id: ag.id, name: ag.name, sawOffline: false });
-      }
-      onStartJob({
-        jobId: res.job.id,
-        agentId: ag.id,
-        agentName: ag.name,
-        action,
-        status: 'running',
-        lines: [],
-        startedAt: Date.now(),
-      });
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erreur lors du lancement');
-    } finally {
-      setBusyAgent(null);
-    }
-  };
-
-  const checkAll = async () => {
-    setErrorMsg('');
-    const eligible = agents.filter(
-      (a) => a.status === 'online' && a.capabilities?.includes('os_upgrade'),
-    );
-    for (const ag of eligible) {
-      try {
-        await api.osCheck(ag.id);
-      } catch {
-        // continue with next
-      }
-    }
-  };
 
   const openHistory = async (ag: Agent) => {
     setHistoryAgent(ag);
@@ -142,7 +81,11 @@ export function UpdatesPage({
 
   const totalUpdates = agents.reduce((acc, a) => acc + (a.extensions?.os_updates?.available || 0), 0);
   const totalReboots = agents.filter((a) => a.extensions?.os_updates?.reboot_required).length;
-  const activeUpdaters = agents.filter((a) => a.capabilities?.includes('os_upgrade')).length;
+  const activeUpdaters = agents.filter(
+    (a) => a.status === 'online' && a.capabilities?.includes('os_upgrade'),
+  );
+  const upgradableAgents = activeUpdaters.filter((a) => (a.extensions?.os_updates?.available || 0) > 0);
+  const runningCount = Object.values(jobsByAgent).filter((j) => j.status === 'running').length;
 
   return (
     <div className="space-y-6">
@@ -160,18 +103,26 @@ export function UpdatesPage({
           </p>
         </div>
 
-        {activeUpdaters > 0 && (
-          <Button variant="default" size="sm" onClick={checkAll}>
-            <RefreshCw className="h-4 w-4" />
-            Tout vérifier
-          </Button>
-        )}
+        <div className="flex items-center gap-2 flex-wrap">
+          {activeUpdaters.length > 0 && (
+            <Button variant="default" size="sm" disabled={runningCount > 0} onClick={onCheckAll}>
+              <RefreshCw className={`h-4 w-4 ${runningCount > 0 ? 'animate-spin' : ''}`} />
+              {runningCount > 0 ? `En cours (${runningCount})…` : 'Tout vérifier'}
+            </Button>
+          )}
+          {upgradableAgents.length > 0 && (
+            <Button variant="primary" size="sm" disabled={runningCount > 0} onClick={onUpgradeAll}>
+              <Download className="h-4 w-4" />
+              Tout mettre à jour ({upgradableAgents.length})
+            </Button>
+          )}
+        </div>
       </div>
 
       {errorMsg && (
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-400 flex items-center justify-between gap-2">
           <span>{errorMsg}</span>
-          <button type="button" onClick={() => setErrorMsg('')} className="hover:text-red-300">
+          <button type="button" onClick={onClearError} className="hover:text-red-300">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -202,7 +153,7 @@ export function UpdatesPage({
                 </p>
               </div>
             </div>
-            <Button variant="ghost" size="sm" onClick={() => setRebootingAgent(null)}>
+            <Button variant="ghost" size="sm" onClick={onClearRebooting}>
               Fermer
             </Button>
           </div>
@@ -220,7 +171,8 @@ export function UpdatesPage({
             const upd = ag.extensions?.os_updates;
             const canUpgrade = ag.capabilities?.includes('os_upgrade');
             const online = ag.status === 'online';
-            const isJobRunning = activeJob?.agentId === ag.id && activeJob.status === 'running';
+            const job = jobsByAgent[ag.id];
+            const isJobRunning = job?.status === 'running';
 
             return (
               <Card key={ag.id} className="p-4 sm:p-5 space-y-3">
@@ -237,6 +189,12 @@ export function UpdatesPage({
                       ) : (
                         <Badge tone="neutral">Lecture seule</Badge>
                       )}
+                      {isJobRunning && (
+                        <Badge tone="warn">
+                          <RefreshCw className="h-3 w-3 animate-spin" />
+                          {job.action === 'os_check' ? 'Vérification…' : job.action === 'os_upgrade' ? 'Mise à jour…' : 'Redémarrage…'}
+                        </Badge>
+                      )}
                     </div>
                     <p className="text-xs text-zinc-500 truncate">
                       {ag.hostname} · {ag.os || 'Linux'} ({ag.arch}) · Noyau {ag.kernel || '—'}
@@ -245,22 +203,28 @@ export function UpdatesPage({
 
                   {/* Actions */}
                   <div className="flex items-center gap-2 flex-wrap">
+                    {job && (
+                      <Button variant="ghost" size="sm" onClick={() => onOpenJobModal(ag.id)}>
+                        <Terminal className="h-3.5 w-3.5" />
+                        Logs
+                      </Button>
+                    )}
                     {canUpgrade ? (
                       <>
                         <Button
                           variant="default"
                           size="sm"
-                          disabled={!online || isJobRunning || busyAgent === ag.id}
-                          onClick={() => triggerAction(ag, 'os_check')}
+                          disabled={!online || isJobRunning}
+                          onClick={() => onStartAction(ag, 'os_check', true)}
                         >
-                          <RefreshCw className={`h-3.5 w-3.5 ${isJobRunning && activeJob?.action === 'os_check' ? 'animate-spin' : ''}`} />
+                          <RefreshCw className={`h-3.5 w-3.5 ${isJobRunning && job?.action === 'os_check' ? 'animate-spin' : ''}`} />
                           Vérifier
                         </Button>
                         <Button
                           variant="primary"
                           size="sm"
-                          disabled={!online || isJobRunning || busyAgent === ag.id || (upd ? upd.available === 0 : false)}
-                          onClick={() => triggerAction(ag, 'os_upgrade')}
+                          disabled={!online || isJobRunning || (upd ? upd.available === 0 : false)}
+                          onClick={() => onStartAction(ag, 'os_upgrade', true)}
                         >
                           <Download className="h-3.5 w-3.5" />
                           Mettre à jour
@@ -268,8 +232,8 @@ export function UpdatesPage({
                         <Button
                           variant={upd?.reboot_required ? 'danger' : 'ghost'}
                           size="sm"
-                          disabled={!online || isJobRunning || busyAgent === ag.id}
-                          onClick={() => setRebootConfirm(ag)}
+                          disabled={!online || isJobRunning}
+                          onClick={() => onRequestReboot(ag)}
                           title="Redémarrer le serveur"
                         >
                           <Power className="h-3.5 w-3.5" />
@@ -305,7 +269,7 @@ export function UpdatesPage({
                       </div>
                     </div>
                     {canUpgrade && online && (
-                      <Button variant="danger" size="sm" onClick={() => setRebootConfirm(ag)}>
+                      <Button variant="danger" size="sm" onClick={() => onRequestReboot(ag)}>
                         <Power className="h-3.5 w-3.5" />
                         Redémarrer maintenant
                       </Button>
@@ -362,97 +326,6 @@ export function UpdatesPage({
         </div>
       )}
 
-      {/* Modale d'exécution en direct (console APT + proposition de reboot) */}
-      {activeJob && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <Card className="w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800">
-              <div className="flex items-center gap-2.5 min-w-0">
-                {activeJob.status === 'running' ? (
-                  <RefreshCw className="h-4 w-4 text-violet-500 animate-spin shrink-0" />
-                ) : activeJob.status === 'ok' ? (
-                  <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
-                ) : (
-                  <AlertTriangle className="h-4 w-4 text-red-500 shrink-0" />
-                )}
-                <div className="min-w-0">
-                  <h3 className="text-sm font-semibold truncate">
-                    {activeJob.action === 'os_check'
-                      ? 'Vérification des mises à jour'
-                      : activeJob.action === 'os_upgrade'
-                        ? 'Mise à jour du système'
-                        : 'Redémarrage du serveur'}{' '}
-                    · {activeJob.agentName}
-                  </h3>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={onCloseJob}
-                className="p-1 rounded-lg text-zinc-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto bg-zinc-950 text-zinc-200 font-mono text-[11.5px] leading-relaxed p-4 space-y-0.5 min-h-[220px]">
-              {activeJob.lines.length === 0 ? (
-                <div className="text-zinc-500">Connexion à moenito-updater…</div>
-              ) : (
-                activeJob.lines.map((line, i) => (
-                  <div key={i} className="whitespace-pre-wrap break-words">
-                    {line}
-                  </div>
-                ))
-              )}
-              <div ref={logEndRef} />
-            </div>
-
-            {activeJob.status === 'error' && activeJob.error && (
-              <div className="px-5 py-3 bg-red-500/10 border-t border-red-500/30 text-xs text-red-400">
-                Erreur : {activeJob.error}
-              </div>
-            )}
-
-            {/* Proposition immédiate de reboot si requis après upgrade */}
-            {activeJob.status === 'ok' && activeJob.osUpdates?.reboot_required && activeJob.action !== 'os_reboot' && (
-              <div className="px-5 py-3.5 bg-amber-500/10 border-t border-amber-500/30 flex flex-wrap items-center justify-between gap-3">
-                <div className="text-xs">
-                  <div className="font-semibold text-amber-600 dark:text-amber-300">
-                    Un redémarrage est nécessaire pour activer le nouveau noyau / les bibliothèques
-                  </div>
-                  {activeJob.osUpdates.reboot_packages && activeJob.osUpdates.reboot_packages.length > 0 && (
-                    <div className="text-zinc-500 font-mono mt-0.5">
-                      {activeJob.osUpdates.reboot_packages.join(', ')}
-                    </div>
-                  )}
-                </div>
-                <Button
-                  variant="danger"
-                  size="sm"
-                  onClick={() => {
-                    const ag = agents.find((a) => a.id === activeJob.agentId);
-                    if (ag) {
-                      onCloseJob();
-                      setRebootConfirm(ag);
-                    }
-                  }}
-                >
-                  <Power className="h-3.5 w-3.5" />
-                  Redémarrer maintenant
-                </Button>
-              </div>
-            )}
-
-            <div className="px-5 py-3 border-t border-zinc-200 dark:border-zinc-800 flex justify-end">
-              <Button variant="default" size="sm" onClick={onCloseJob}>
-                Fermer
-              </Button>
-            </div>
-          </Card>
-        </div>
-      )}
-
       {/* Modale d'activation moenito-updater (1 commande) */}
       {setupAgent && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
@@ -503,39 +376,6 @@ export function UpdatesPage({
             <div className="flex justify-end pt-1">
               <Button variant="primary" size="sm" onClick={() => setSetupAgent(null)}>
                 Compris
-              </Button>
-            </div>
-          </Card>
-        </div>
-      )}
-
-      {/* Confirmation de redémarrage */}
-      {rebootConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <Card className="w-full max-w-md p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center gap-2.5 text-amber-500">
-              <Power className="h-5 w-5" />
-              <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                Redémarrer « {rebootConfirm.name} » ?
-              </h3>
-            </div>
-            <p className="text-xs text-zinc-500 leading-relaxed">
-              Le serveur <strong className="text-zinc-900 dark:text-zinc-100">{rebootConfirm.hostname}</strong> va redémarrer immédiatement.
-              Tous les services et conteneurs hébergés dessus seront momentanément interrompus (environ 30 à 90 secondes).
-              Si MoeNito Hub tourne sur cette machine, l&apos;interface se reconnectera automatiquement.
-            </p>
-            <div className="flex justify-end gap-2">
-              <Button variant="default" size="sm" onClick={() => setRebootConfirm(null)}>
-                Annuler
-              </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                disabled={busyAgent === rebootConfirm.id}
-                onClick={() => triggerAction(rebootConfirm, 'os_reboot')}
-              >
-                <Power className="h-3.5 w-3.5" />
-                Confirmer le redémarrage
               </Button>
             </div>
           </Card>

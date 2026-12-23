@@ -20,7 +20,12 @@ type OSUpdateService struct {
 	state  *hubstate.Registry
 
 	mu      sync.Mutex
-	running map[string]string // agentID -> jobID
+	running map[string]runningJob // agentID -> active job
+}
+
+type runningJob struct {
+	id     string
+	action string
 }
 
 func NewOSUpdateService(jobs *repository.OSJobRepo, agents *repository.AgentRepo, state *hubstate.Registry) *OSUpdateService {
@@ -28,7 +33,7 @@ func NewOSUpdateService(jobs *repository.OSJobRepo, agents *repository.AgentRepo
 		jobs:    jobs,
 		agents:  agents,
 		state:   state,
-		running: make(map[string]string),
+		running: make(map[string]runningJob),
 	}
 }
 
@@ -59,14 +64,14 @@ func (s *OSUpdateService) StartAction(ctx context.Context, agentID, action strin
 	}
 
 	s.mu.Lock()
-	if cur, busy := s.running[agentID]; busy && cur != "" {
+	if cur, busy := s.running[agentID]; busy && cur.id != "" {
 		s.mu.Unlock()
 		return nil, errors.New("une opération système est déjà en cours sur ce serveur")
 	}
 	idBytes := make([]byte, 8)
 	_, _ = rand.Read(idBytes)
 	jobID := hex.EncodeToString(idBytes)
-	s.running[agentID] = jobID
+	s.running[agentID] = runningJob{id: jobID, action: action}
 	s.mu.Unlock()
 
 	job := repository.OSUpdateJob{
@@ -158,9 +163,35 @@ func (s *OSUpdateService) ListJobs(ctx context.Context, agentID string) ([]repos
 	return s.jobs.ListByAgent(ctx, agentID, 20)
 }
 
+func (s *OSUpdateService) OnAgentDisconnected(ctx context.Context, agentID string) {
+	s.mu.Lock()
+	cur, ok := s.running[agentID]
+	if ok {
+		delete(s.running, agentID)
+	}
+	s.mu.Unlock()
+	if !ok || cur.id == "" {
+		return
+	}
+	status := "error"
+	errMsg := "agent déconnecté pendant l'opération"
+	if cur.action == protocol.ActionOSReboot {
+		status = "ok"
+		errMsg = ""
+	}
+	_ = s.jobs.Finish(ctx, cur.id, status, errMsg)
+	s.state.Broadcast("os_job_result", map[string]any{
+		"agent_id": agentID,
+		"job_id":   cur.id,
+		"status":   status,
+		"error":    errMsg,
+		"ts":       time.Now().Unix(),
+	})
+}
+
 func (s *OSUpdateService) clearRunning(agentID, jobID string) {
 	s.mu.Lock()
-	if s.running[agentID] == jobID {
+	if s.running[agentID].id == jobID {
 		delete(s.running, agentID)
 	}
 	s.mu.Unlock()

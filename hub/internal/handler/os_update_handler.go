@@ -87,9 +87,11 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 
 SOCK_DIR = "/run/moenito"
 SOCK_PATH = "/run/moenito/updater.sock"
+RUN_LOCK = threading.Lock()
 
 COMMANDS = {
     "check": ["apt-get", "update"],
@@ -133,15 +135,21 @@ def handle_client(conn):
 
     env = os.environ.copy()
     env["DEBIAN_FRONTEND"] = "noninteractive"
+    env["UCF_FORCE_CONFFOLD"] = "1"
+    env["NEEDRESTART_MODE"] = "a"
     env["LANG"] = "C.UTF-8"
 
-    if action == "reboot":
-        send_msg(conn, {"type": "log", "line": "Déclenchement du redémarrage système (systemctl reboot)..."})
-        send_msg(conn, {"type": "done", "ok": True})
-        subprocess.Popen(["systemctl", "reboot"])
+    if not RUN_LOCK.acquire(blocking=False):
+        send_msg(conn, {"type": "done", "ok": False, "error": "une autre opération système est déjà en cours"})
         return
 
     try:
+        if action == "reboot":
+            send_msg(conn, {"type": "log", "line": "Déclenchement du redémarrage système (systemctl reboot)..."})
+            send_msg(conn, {"type": "done", "ok": True})
+            subprocess.Popen(["systemctl", "reboot"])
+            return
+
         proc = subprocess.Popen(
             COMMANDS[action],
             stdout=subprocess.PIPE,
@@ -160,6 +168,8 @@ def handle_client(conn):
             send_msg(conn, {"type": "done", "ok": False, "error": f"code de sortie {rc}"})
     except Exception as exc:
         send_msg(conn, {"type": "done", "ok": False, "error": str(exc)})
+    finally:
+        RUN_LOCK.release()
 
 def main():
     os.makedirs(SOCK_DIR, mode=0o755, exist_ok=True)
@@ -182,10 +192,13 @@ def main():
     signal.signal(signal.SIGTERM, cleanup)
     signal.signal(signal.SIGINT, cleanup)
 
+    def serve_conn(c):
+        with c:
+            handle_client(c)
+
     while True:
         conn, _ = srv.accept()
-        with conn:
-            handle_client(conn)
+        threading.Thread(target=serve_conn, args=(conn,), daemon=True).start()
 
 if __name__ == "__main__":
     main()
