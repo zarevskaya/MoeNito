@@ -32,12 +32,13 @@ func main() {
 	}
 	updater := collector.NewUpdaterClient(cfg.UpdaterSock)
 	osUpdates := collector.NewOSUpdatesCollector(updater)
+	secCol := collector.NewSecurityCollector()
 	extReg := collector.NewRegistry()
 	extReg.Register(osUpdates)
-	extReg.Register(collector.NewSecurityCollector())
+	extReg.Register(secCol)
 
 	logger.Info("starting moenito-agent", "version", version, "hub", cfg.HubURL, "hostname", cfg.Hostname)
-	client := transport.NewClient(cfg, version, sysCol, dockerCol, extReg, osUpdates, updater, logger)
+	client := transport.NewClient(cfg, version, sysCol, dockerCol, extReg, osUpdates, secCol, updater, logger)
 	client.Run(ctx)
 	logger.Info("moenito-agent stopped")
 }

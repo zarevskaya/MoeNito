@@ -33,6 +33,21 @@ func (h *OSUpdateHandler) Autoremove(w http.ResponseWriter, r *http.Request) {
 	h.run(w, r, protocol.ActionOSAutoremove)
 }
 
+func (h *OSUpdateHandler) ConfigureFail2ban(w http.ResponseWriter, r *http.Request) {
+	agentID := chi.URLParam(r, "id")
+	var params protocol.Fail2banConfigParams
+	if err := decodeJSON(r, &params, 8<<10); err != nil {
+		writeErr(w, http.StatusBadRequest, "Paramètres Fail2ban invalides")
+		return
+	}
+	job, err := h.svc.StartFail2banConfigure(r.Context(), agentID, params)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"job": job})
+}
+
 func (h *OSUpdateHandler) run(w http.ResponseWriter, r *http.Request, action string) {
 	agentID := chi.URLParam(r, "id")
 	job, err := h.svc.StartAction(r.Context(), agentID, action)
@@ -84,8 +99,10 @@ cat <<'PYEOF' > /usr/local/bin/moenito-updater
   - reboot  : systemctl reboot
 Aucune commande arbitraire ni shell=True.
 """
+import ipaddress
 import json
 import os
+import shutil
 import signal
 import socket
 import stat
@@ -174,16 +191,134 @@ def send_msg(conn, obj):
     except OSError:
         pass
 
+def stream_cmd(conn, cmd, env):
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        close_fds=True,
+        env=env,
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        send_msg(conn, {"type": "log", "line": line.rstrip("\r\n")})
+    return proc.wait()
+
+def handle_fail2ban_configure(conn, params, env):
+    if not isinstance(params, dict):
+        send_msg(conn, {"type": "done", "ok": False, "error": "paramètres Fail2ban invalides"})
+        return
+
+    enabled = bool(params.get("enabled", True))
+    if not enabled:
+        if not shutil.which("fail2ban-server"):
+            send_msg(conn, {"type": "log", "line": "Fail2ban n'est pas installé sur ce serveur."})
+            send_msg(conn, {"type": "done", "ok": True})
+            return
+        send_msg(conn, {"type": "log", "line": "Désactivation du service Fail2ban..."})
+        rc = stream_cmd(conn, ["systemctl", "disable", "--now", "fail2ban"], env)
+        if rc == 0:
+            send_msg(conn, {"type": "log", "line": "✓ Fail2ban a été désactivé."})
+            send_msg(conn, {"type": "done", "ok": True})
+        else:
+            send_msg(conn, {"type": "done", "ok": False, "error": f"échec systemctl (code {rc})"})
+        return
+
+    try:
+        ssh_port = int(params.get("ssh_port") or 22)
+        maxretry = int(params.get("maxretry") or 5)
+        findtime = int(params.get("findtime") or 10)
+        bantime = int(params.get("bantime") or 60)
+    except (TypeError, ValueError):
+        send_msg(conn, {"type": "done", "ok": False, "error": "valeurs numériques invalides"})
+        return
+
+    if not (1 <= ssh_port <= 65535 and 2 <= maxretry <= 20 and 1 <= findtime <= 1440 and 5 <= bantime <= 43200):
+        send_msg(conn, {"type": "done", "ok": False, "error": "paramètres hors bornes autorisées"})
+        return
+
+    ignore_list = ["127.0.0.1/8", "::1"]
+    if bool(params.get("ignore_lan", True)):
+        ignore_list.extend(["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"])
+    extra_ips = params.get("ignore_ips") or []
+    if not isinstance(extra_ips, list) or len(extra_ips) > 32:
+        send_msg(conn, {"type": "done", "ok": False, "error": "liste ignore_ips invalide"})
+        return
+    for raw_ip in extra_ips:
+        val = str(raw_ip).strip()
+        if not val:
+            continue
+        try:
+            net = ipaddress.ip_network(val, strict=False)
+            ignore_list.append(str(net) if "/" in val else str(net.network_address))
+        except ValueError:
+            send_msg(conn, {"type": "done", "ok": False, "error": f"IP/CIDR invalide : {val}"})
+            return
+
+    if not shutil.which("fail2ban-server"):
+        send_msg(conn, {"type": "log", "line": "==> Installation de fail2ban (et python3-systemd)..."})
+        rc = stream_cmd(conn, ["apt-get", "update"], env)
+        if rc != 0:
+            send_msg(conn, {"type": "done", "ok": False, "error": f"apt-get update a échoué (code {rc})"})
+            return
+        rc = stream_cmd(conn, ["apt-get", "install", "-y", "fail2ban", "python3-systemd"], env)
+        if rc != 0:
+            send_msg(conn, {"type": "log", "line": "Nouvelle tentative sans python3-systemd..."})
+            rc = stream_cmd(conn, ["apt-get", "install", "-y", "fail2ban"], env)
+            if rc != 0:
+                send_msg(conn, {"type": "done", "ok": False, "error": f"installation fail2ban échouée (code {rc})"})
+                return
+
+    os.makedirs("/etc/fail2ban/jail.d", mode=0o755, exist_ok=True)
+    jail_path = "/etc/fail2ban/jail.d/moenito.local"
+    config_text = (
+        "# Généré par MoeNito — configuration basique anti-bruteforce SSH\n"
+        "[DEFAULT]\n"
+        f"ignoreip = {' '.join(ignore_list)}\n"
+        f"bantime = {bantime}m\n"
+        f"findtime = {findtime}m\n"
+        f"maxretry = {maxretry}\n"
+        "backend = systemd\n\n"
+        "[sshd]\n"
+        "enabled = true\n"
+        f"port = {ssh_port}\n"
+    )
+    send_msg(conn, {"type": "log", "line": f"==> Écriture de {jail_path} (SSH port {ssh_port}, maxretry={maxretry}, findtime={findtime}m, bantime={bantime}m)"})
+    with open(jail_path, "w", encoding="utf-8") as f:
+        f.write(config_text)
+    os.chmod(jail_path, 0o644)
+
+    send_msg(conn, {"type": "log", "line": "==> Activation et redémarrage de fail2ban..."})
+    rc = stream_cmd(conn, ["systemctl", "enable", "fail2ban"], env)
+    if rc != 0:
+        send_msg(conn, {"type": "done", "ok": False, "error": f"systemctl enable fail2ban a échoué (code {rc})"})
+        return
+    rc = stream_cmd(conn, ["systemctl", "restart", "fail2ban"], env)
+    if rc != 0:
+        send_msg(conn, {"type": "done", "ok": False, "error": f"systemctl restart fail2ban a échoué (code {rc})"})
+        return
+
+    time.sleep(1.0)
+    if shutil.which("fail2ban-client"):
+        send_msg(conn, {"type": "log", "line": "==> Vérification (fail2ban-client status sshd)..."})
+        stream_cmd(conn, ["fail2ban-client", "status", "sshd"], env)
+    send_msg(conn, {"type": "log", "line": "✓ Fail2ban est actif et configuré."})
+    send_msg(conn, {"type": "done", "ok": True})
+
 def handle_client(conn):
     try:
         data = b""
-        while b"\n" not in data and len(data) < 4096:
+        while b"\n" not in data and len(data) < 8192:
             chunk = conn.recv(1024)
             if not chunk:
                 break
             data += chunk
         req = json.loads(data.decode("utf-8").strip() or "{}")
         action = req.get("action", "")
+        params = req.get("params")
     except Exception:
         send_msg(conn, {"type": "done", "ok": False, "error": "requête invalide"})
         return
@@ -199,7 +334,7 @@ def handle_client(conn):
             send_msg(conn, {"type": "status", "ok": False, "error": str(exc)})
         return
 
-    if action not in COMMANDS:
+    if action not in COMMANDS and action != "fail2ban_configure":
         send_msg(conn, {"type": "done", "ok": False, "error": f"action non autorisée : {action}"})
         return
 
@@ -214,26 +349,16 @@ def handle_client(conn):
         return
 
     try:
+        if action == "fail2ban_configure":
+            handle_fail2ban_configure(conn, params, env)
+            return
         if action == "reboot":
             send_msg(conn, {"type": "log", "line": "Déclenchement du redémarrage système (systemctl reboot)..."})
             send_msg(conn, {"type": "done", "ok": True})
             subprocess.Popen(["systemctl", "reboot"])
             return
 
-        proc = subprocess.Popen(
-            COMMANDS[action],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-            close_fds=True,
-            env=env,
-        )
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            send_msg(conn, {"type": "log", "line": line.rstrip("\r\n")})
-        rc = proc.wait()
+        rc = stream_cmd(conn, COMMANDS[action], env)
         if rc == 0:
             send_msg(conn, {"type": "log", "line": "✓ Opération terminée avec succès."})
             send_msg(conn, {"type": "done", "ok": True})

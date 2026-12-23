@@ -1,12 +1,12 @@
 import { useEffect } from 'react';
-import type { OSUpdatesInfo, SystemMetrics } from './api';
+import type { OSUpdatesInfo, SecurityInfo, SystemMetrics } from './api';
 
 export interface LiveMetricsEvent {
   agent_id: string;
   status: 'online' | 'offline';
   ts: number;
   system?: SystemMetrics;
-  extensions?: { os_updates?: OSUpdatesInfo; [key: string]: unknown };
+  extensions?: { os_updates?: OSUpdatesInfo; security?: SecurityInfo; [key: string]: unknown };
   containers?: number;
 }
 
@@ -24,6 +24,7 @@ export interface OSJobResultEvent {
   error?: string;
   duration_ms: number;
   os_updates?: OSUpdatesInfo;
+  security?: SecurityInfo;
   ts: number;
 }
 

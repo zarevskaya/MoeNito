@@ -7,7 +7,7 @@ export interface ActiveOSJobState {
   jobId: string;
   agentId: string;
   agentName: string;
-  action: 'os_check' | 'os_upgrade' | 'os_reboot' | 'os_autoremove';
+  action: 'os_check' | 'os_upgrade' | 'os_reboot' | 'os_autoremove' | 'fail2ban_configure';
   status: 'running' | 'ok' | 'error';
   lines: string[];
   error?: string;
@@ -49,7 +49,9 @@ export function OSJobModal({
                   ? 'Mise à jour du système'
                   : job.action === 'os_autoremove'
                     ? 'Nettoyage des paquets obsolètes'
-                    : 'Redémarrage du serveur'}{' '}
+                    : job.action === 'fail2ban_configure'
+                      ? 'Configuration Fail2ban'
+                      : 'Redémarrage du serveur'}{' '}
               · {job.agentName}
             </h3>
           </div>
@@ -85,7 +87,9 @@ export function OSJobModal({
                   : 'Vérification terminée : le système est à jour.'
                 : job.action === 'os_autoremove'
                   ? 'Nettoyage (apt autoremove) terminé avec succès.'
-                  : 'Mise à jour système terminée avec succès.'}
+                  : job.action === 'fail2ban_configure'
+                    ? 'Configuration de Fail2ban appliquée avec succès.'
+                    : 'Mise à jour système terminée avec succès.'}
             </span>
           </div>
         )}

@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type Agent, type AuthStatus } from './lib/api';
+import {
+  api,
+  type Agent,
+  type AuthStatus,
+  type Fail2banConfigParams,
+  type SecurityModulesConfig,
+} from './lib/api';
 import { useLiveStream, type LiveMetricsEvent, type OSJobLogEvent, type OSJobResultEvent } from './lib/sse';
 import { AppShell, type NavKey } from './components/layout/AppShell';
 import { OSJobModal, RebootConfirmModal, type ActiveOSJobState } from './components/OSJobModal';
@@ -23,6 +29,12 @@ export function App() {
   const [rebootConfirm, setRebootConfirm] = useState<Agent | null>(null);
   const [rebootBusy, setRebootBusy] = useState(false);
   const [rebootingAgent, setRebootingAgent] = useState<{ id: string; name: string; sawOffline: boolean } | null>(null);
+  const [securityConfig, setSecurityConfig] = useState<SecurityModulesConfig>({
+    security_enabled: true,
+    security_fail2ban: true,
+    security_firewall: true,
+    security_ports: true,
+  });
   const [dark, setDark] = useState(() => {
     const saved = localStorage.getItem('moenito.theme');
     return saved ? saved === 'dark' : true;
@@ -70,6 +82,22 @@ export function App() {
     }
   }, []);
 
+  const loadSettings = useCallback(async () => {
+    try {
+      const res = await api.getSettings();
+      const s = res.settings || {};
+      const asBool = (k: string) => (typeof s[k] === 'boolean' ? (s[k] as boolean) : true);
+      setSecurityConfig({
+        security_enabled: asBool('security_enabled'),
+        security_fail2ban: asBool('security_fail2ban'),
+        security_firewall: asBool('security_firewall'),
+        security_ports: asBool('security_ports'),
+      });
+    } catch {
+      // ignore
+    }
+  }, []);
+
   useEffect(() => {
     loadAuth();
   }, [loadAuth]);
@@ -78,7 +106,8 @@ export function App() {
     if (!auth?.authenticated) return;
     loadAgents();
     loadFiring();
-  }, [auth?.authenticated, loadAgents, loadFiring]);
+    loadSettings();
+  }, [auth?.authenticated, loadAgents, loadFiring, loadSettings]);
 
   const onMetrics = useCallback((ev: LiveMetricsEvent) => {
     setAgents((prev) =>
@@ -124,11 +153,18 @@ export function App() {
         },
       };
     });
-    if (ev.os_updates) {
+    if (ev.os_updates || ev.security) {
       setAgents((prev) =>
         prev.map((a) =>
           a.id === ev.agent_id
-            ? { ...a, extensions: { ...(a.extensions || {}), os_updates: ev.os_updates } }
+            ? {
+                ...a,
+                extensions: {
+                  ...(a.extensions || {}),
+                  ...(ev.os_updates ? { os_updates: ev.os_updates } : {}),
+                  ...(ev.security ? { security: ev.security } : {}),
+                },
+              }
             : a,
         ),
       );
@@ -213,6 +249,30 @@ export function App() {
     [],
   );
 
+  const configureFail2ban = useCallback(async (ag: Agent, params: Fail2banConfigParams) => {
+    setOSError('');
+    try {
+      const res = await api.configureFail2ban(ag.id, params);
+      setJobsByAgent((prev) => ({
+        ...prev,
+        [ag.id]: {
+          jobId: res.job.id,
+          agentId: ag.id,
+          agentName: ag.name,
+          action: 'fail2ban_configure',
+          status: 'running',
+          lines: [],
+          startedAt: Date.now(),
+        },
+      }));
+      setModalJobAgentId(ag.id);
+      return true;
+    } catch (err) {
+      setOSError(`${ag.name} : ${err instanceof Error ? err.message : 'erreur'}`);
+      return false;
+    }
+  }, []);
+
   const checkAllOS = useCallback(async () => {
     setOSError('');
     const eligible = agents.filter(
@@ -291,11 +351,13 @@ export function App() {
       {selectedAgent ? (
         <ServerDetailPage
           agent={selectedAgent}
+          securityConfig={securityConfig}
           onBack={() => setSelectedAgentId(null)}
           onOpenUpdates={() => {
             setSelectedAgentId(null);
             setNav('updates');
           }}
+          onConfigureFail2ban={configureFail2ban}
         />
       ) : nav === 'dashboard' ? (
         <DashboardPage
@@ -333,7 +395,13 @@ export function App() {
       ) : nav === 'alerts' ? (
         <AlertsPage agents={agents} onRefresh={loadFiring} />
       ) : (
-        <SettingsPage dark={dark} onToggleTheme={() => setDark((d) => !d)} />
+        <SettingsPage
+          dark={dark}
+          onToggleTheme={() => setDark((d) => !d)}
+          securityConfig={securityConfig}
+          onSecurityConfigChange={setSecurityConfig}
+          version={auth.version || '0.6.0'}
+        />
       )}
 
       {modalJob && (

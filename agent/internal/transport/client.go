@@ -23,6 +23,7 @@ type Client struct {
 	docker    *collector.DockerCollector
 	exts      *collector.Registry
 	osUpdates *collector.OSUpdatesCollector
+	security  *collector.SecurityCollector
 	updater   *collector.UpdaterClient
 	log       *slog.Logger
 }
@@ -34,6 +35,7 @@ func NewClient(
 	docker *collector.DockerCollector,
 	exts *collector.Registry,
 	osUpdates *collector.OSUpdatesCollector,
+	security *collector.SecurityCollector,
 	updater *collector.UpdaterClient,
 	log *slog.Logger,
 ) *Client {
@@ -44,6 +46,7 @@ func NewClient(
 		docker:    docker,
 		exts:      exts,
 		osUpdates: osUpdates,
+		security:  security,
 		updater:   updater,
 		log:       log,
 	}
@@ -211,13 +214,14 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 
 func (c *Client) handleCommand(ctx context.Context, cmd protocol.CommandPayload, writeRaw func([]byte) error) {
 	start := time.Now()
-	sendResult := func(status, errMsg string, osUpd json.RawMessage) {
+	sendResult := func(status, errMsg string, osUpd, secRaw json.RawMessage) {
 		raw, err := protocol.EncodeEnvelope(protocol.TypeCommandResult, time.Now().Unix(), protocol.CommandResultPayload{
 			JobID:      cmd.JobID,
 			Status:     status,
 			Error:      errMsg,
 			DurationMs: time.Since(start).Milliseconds(),
 			OSUpdates:  osUpd,
+			Security:   secRaw,
 		})
 		if err == nil {
 			_ = writeRaw(raw)
@@ -234,13 +238,15 @@ func (c *Client) handleCommand(ctx context.Context, cmd protocol.CommandPayload,
 		action = "reboot"
 	case protocol.ActionOSAutoremove:
 		action = "autoremove"
+	case protocol.ActionFail2banConfigure:
+		action = "fail2ban_configure"
 	default:
-		sendResult("error", "action non supportée", nil)
+		sendResult("error", "action non supportée", nil, nil)
 		return
 	}
 
 	if c.updater == nil {
-		sendResult("error", "moenito-updater non configuré sur cet agent", nil)
+		sendResult("error", "moenito-updater non configuré sur cet agent", nil, nil)
 		return
 	}
 
@@ -249,11 +255,13 @@ func (c *Client) handleCommand(ctx context.Context, cmd protocol.CommandPayload,
 		timeout = 3 * time.Minute
 	} else if action == "reboot" {
 		timeout = 30 * time.Second
+	} else if action == "fail2ban_configure" {
+		timeout = 5 * time.Minute
 	}
 	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	err := c.updater.Run(cmdCtx, action, func(line string) {
+	err := c.updater.Run(cmdCtx, action, cmd.Params, func(line string) {
 		raw, encErr := protocol.EncodeEnvelope(protocol.TypeCommandLog, time.Now().Unix(), protocol.CommandLogPayload{
 			JobID: cmd.JobID,
 			Line:  line,
@@ -264,18 +272,25 @@ func (c *Client) handleCommand(ctx context.Context, cmd protocol.CommandPayload,
 	})
 
 	var freshOS json.RawMessage
-	if c.osUpdates != nil && action != "reboot" {
+	if c.osUpdates != nil && action != "reboot" && action != "fail2ban_configure" {
 		c.osUpdates.InvalidateCache()
 		if raw, colErr := c.osUpdates.Collect(ctx); colErr == nil {
 			freshOS = raw
 		}
 	}
+	var freshSec json.RawMessage
+	if c.security != nil && action == "fail2ban_configure" {
+		c.security.InvalidateCache()
+		if raw, colErr := c.security.Collect(ctx); colErr == nil {
+			freshSec = raw
+		}
+	}
 
 	if err != nil {
-		sendResult("error", err.Error(), freshOS)
+		sendResult("error", err.Error(), freshOS, freshSec)
 		return
 	}
-	sendResult("ok", "", freshOS)
+	sendResult("ok", "", freshOS, freshSec)
 }
 
 func (c *Client) pushMetrics(ctx context.Context, writeRaw func([]byte) error, dockerOK bool) error {

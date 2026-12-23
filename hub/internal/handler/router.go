@@ -72,6 +72,7 @@ func NewRouter(d RouterDeps) http.Handler {
 				priv.Post("/agents/{id}/os/upgrade", d.OSUpdateH.Upgrade)
 				priv.Post("/agents/{id}/os/autoremove", d.OSUpdateH.Autoremove)
 				priv.Post("/agents/{id}/os/reboot", d.OSUpdateH.Reboot)
+				priv.Post("/agents/{id}/security/fail2ban", d.OSUpdateH.ConfigureFail2ban)
 				priv.Get("/agents/{id}/os/jobs", d.OSUpdateH.ListJobs)
 			}
 

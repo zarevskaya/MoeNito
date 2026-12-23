@@ -54,7 +54,7 @@ export interface OSUpdatesInfo {
 export interface OSUpdateJob {
   id: string;
   agent_id: string;
-  action: 'os_check' | 'os_upgrade' | 'os_reboot' | 'os_autoremove';
+  action: 'os_check' | 'os_upgrade' | 'os_reboot' | 'os_autoremove' | 'fail2ban_configure';
   status: 'running' | 'ok' | 'error';
   logs: string;
   error: string;
@@ -69,6 +69,34 @@ export interface Fail2banInfo {
   jails?: string[];
 }
 
+export interface Fail2banConfigParams {
+  enabled: boolean;
+  ssh_port?: number;
+  maxretry?: number;
+  findtime?: number;
+  bantime?: number;
+  ignore_lan: boolean;
+  ignore_ips?: string[];
+}
+
+export interface FirewallRule {
+  action: 'allow' | 'deny' | 'reject' | 'limit';
+  port: string;
+  proto: 'tcp' | 'udp' | 'any';
+  source?: string;
+  comment?: string;
+}
+
+export interface FirewallInfo {
+  detected: boolean;
+  active: boolean;
+  backend: 'ufw' | 'firewalld' | 'nftables' | 'iptables' | 'none';
+  status: 'active' | 'inactive' | 'not_installed';
+  default_input: string;
+  default_output: string;
+  rules?: FirewallRule[];
+}
+
 export interface OpenPort {
   port: number;
   proto: 'tcp' | 'udp';
@@ -78,15 +106,24 @@ export interface OpenPort {
   description: string;
   risk: 'safe' | 'warning' | 'danger';
   reason: string;
+  firewall_state?: 'allowed' | 'blocked' | 'no_firewall' | 'local';
 }
 
 export interface SecurityInfo {
   fail2ban: Fail2banInfo;
+  firewall?: FirewallInfo;
   ports: OpenPort[];
   danger_count: number;
   warning_count: number;
   exposed_count: number;
   checked_at: number;
+}
+
+export interface SecurityModulesConfig {
+  security_enabled: boolean;
+  security_fail2ban: boolean;
+  security_firewall: boolean;
+  security_ports: boolean;
 }
 
 export interface Agent {
@@ -200,6 +237,8 @@ export const api = {
   osUpgrade: (id: string) => req<{ job: OSUpdateJob }>('POST', `/api/v1/agents/${encodeURIComponent(id)}/os/upgrade`),
   osAutoremove: (id: string) => req<{ job: OSUpdateJob }>('POST', `/api/v1/agents/${encodeURIComponent(id)}/os/autoremove`),
   osReboot: (id: string) => req<{ job: OSUpdateJob }>('POST', `/api/v1/agents/${encodeURIComponent(id)}/os/reboot`),
+  configureFail2ban: (id: string, params: Fail2banConfigParams) =>
+    req<{ job: OSUpdateJob }>('POST', `/api/v1/agents/${encodeURIComponent(id)}/security/fail2ban`, params),
   listOSJobs: (id: string) => req<{ jobs: OSUpdateJob[] }>('GET', `/api/v1/agents/${encodeURIComponent(id)}/os/jobs`),
 
   listRules: () => req<{ rules: AlertRule[] }>('GET', '/api/v1/alerts/rules'),
@@ -209,6 +248,7 @@ export const api = {
   listAlertEvents: () => req<{ events: AlertEvent[] }>('GET', '/api/v1/alerts/events?limit=100'),
 
   getSettings: () => req<{ settings: Record<string, unknown>; channels: NotificationChannel[]; retention: { raw_hours: number; '5m_days': number; '1h_days': number } }>('GET', '/api/v1/settings'),
+  updateSettings: (patch: Record<string, unknown>) => req<{ ok: boolean }>('PUT', '/api/v1/settings', patch),
   saveChannel: (ch: Partial<NotificationChannel> & { secret?: string }) => req<NotificationChannel>('POST', '/api/v1/notifications/channels', ch),
   testChannel: (id: string) => req<{ ok: boolean }>('POST', `/api/v1/notifications/channels/${encodeURIComponent(id)}/test`),
   deleteChannel: (id: string) => req('DELETE', `/api/v1/notifications/channels/${encodeURIComponent(id)}`),

@@ -3,17 +3,26 @@ import {
   Bell,
   CheckCircle2,
   Database,
+  Flame,
   KeyRound,
+  Moon,
+  Network,
   Pause,
   Pencil,
   Play,
   Plus,
   Send,
+  Shield,
+  ShieldCheck,
+  Sliders,
+  Sun,
   Trash2,
   X,
 } from 'lucide-react';
-import { api, type NotificationChannel } from '../lib/api';
+import { api, type NotificationChannel, type SecurityModulesConfig } from '../lib/api';
 import { Badge, Button, Card, Input, Select } from '../components/ui/Primitives';
+
+type SettingsTab = 'general' | 'notifications' | 'system';
 
 const EVENT_OPTIONS = [
   { key: 'alert.triggered', label: 'Alerte déclenchée', desc: 'CPU, RAM, Disque ou Load au-dessus du seuil' },
@@ -45,9 +54,53 @@ function parseChannelConfig(raw: string): { url: string; priority: number } {
   }
 }
 
-export function SettingsPage({ dark, onToggleTheme }: { dark: boolean; onToggleTheme: () => void }) {
+function ToggleSwitch({
+  checked,
+  disabled,
+  onChange,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-violet-500/40 disabled:opacity-40 ${
+        checked ? 'bg-violet-600' : 'bg-zinc-300 dark:bg-zinc-700'
+      }`}
+    >
+      <span
+        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+          checked ? 'translate-x-6' : 'translate-x-1'
+        }`}
+      />
+    </button>
+  );
+}
+
+export function SettingsPage({
+  dark,
+  onToggleTheme,
+  securityConfig,
+  onSecurityConfigChange,
+  version,
+}: {
+  dark: boolean;
+  onToggleTheme: () => void;
+  securityConfig: SecurityModulesConfig;
+  onSecurityConfigChange: (next: SecurityModulesConfig) => void;
+  version: string;
+}) {
+  const [tab, setTab] = useState<SettingsTab>('general');
   const [retention, setRetention] = useState({ raw_hours: 24, '5m_days': 7, '1h_days': 30 });
   const [channels, setChannels] = useState<NotificationChannel[]>([]);
+  const [savingSec, setSavingSec] = useState(false);
+  const [secSavedMsg, setSecSavedMsg] = useState('');
 
   // Formulaire canal
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -72,6 +125,23 @@ export function SettingsPage({ dark, onToggleTheme }: { dark: boolean; onToggleT
     void load();
   }, []);
 
+  const updateSecOption = async (key: keyof SecurityModulesConfig, value: boolean) => {
+    const next: SecurityModulesConfig = { ...securityConfig, [key]: value };
+    onSecurityConfigChange(next);
+    setSavingSec(true);
+    setSecSavedMsg('');
+    try {
+      await api.updateSettings({ [key]: value });
+      setSecSavedMsg('Préférence enregistrée');
+      setTimeout(() => setSecSavedMsg(''), 2000);
+    } catch {
+      // revert on error
+      onSecurityConfigChange(securityConfig);
+    } finally {
+      setSavingSec(false);
+    }
+  };
+
   const resetForm = () => {
     setEditingId(null);
     setEditingHasSecret(false);
@@ -92,7 +162,6 @@ export function SettingsPage({ dark, onToggleTheme }: { dark: boolean; onToggleT
     setUrl(cfg.url);
     setPriority(cfg.priority);
     setSecret('');
-    // Normalise les anciens noms d'événements
     const normalized = (c.events || []).map((e) =>
       e === 'firing' ? 'alert.triggered' : e === 'resolved' ? 'alert.resolved' : e === 'offline' ? 'agent.offline' : e === 'online' ? 'agent.online' : e,
     );
@@ -193,251 +262,414 @@ export function SettingsPage({ dark, onToggleTheme }: { dark: boolean; onToggleT
         ? '•••••••• (laisser vide pour conserver)'
         : 'Token Bearer (optionnel)';
 
+  const tabs: { key: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
+    { key: 'general', label: 'Général & Modules', icon: Sliders },
+    { key: 'notifications', label: 'Notifications', icon: Bell, badge: channels.filter((c) => c.enabled).length || undefined },
+    { key: 'system', label: 'Stockage & Système', icon: Database },
+  ];
+
   return (
-    <div className="space-y-6 max-w-3xl">
+    <div className="space-y-6 max-w-4xl">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Réglages</h1>
-        <p className="text-sm text-zinc-500 mt-0.5">Apparence, politique de rétention SQLite et notifications (Gotify, ntfy, Webhook).</p>
+        <h1 className="text-2xl font-bold tracking-tight">Paramètres</h1>
+        <p className="text-sm text-zinc-500 mt-0.5">
+          Personnalisez l’apparence, activez les modules de sécurité optionnels et configurez vos notifications.
+        </p>
       </div>
 
-      <Card className="p-5 flex items-center justify-between gap-4">
-        <div>
-          <h2 className="text-sm font-semibold">Thème de l’interface</h2>
-          <p className="text-xs text-zinc-500 mt-0.5">Mode sombre par défaut, basculable à tout moment.</p>
-        </div>
-        <Button onClick={onToggleTheme}>{dark ? 'Passer en mode clair' : 'Passer en mode sombre'}</Button>
-      </Card>
-
-      <Card className="p-5 space-y-2">
-        <h2 className="text-sm font-semibold flex items-center gap-2">
-          <Database className="h-4 w-4 text-violet-500" />
-          Politique de rétention & Downsampling (SQLite WAL)
-        </h2>
-        <div className="grid grid-cols-3 gap-3 pt-2 text-center">
-          <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3">
-            <div className="text-lg font-bold">{retention.raw_hours} h</div>
-            <div className="text-xs text-zinc-500">Brut (10 s)</div>
-          </div>
-          <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3">
-            <div className="text-lg font-bold">{retention['5m_days']} j</div>
-            <div className="text-xs text-zinc-500">Moyenne 5 min</div>
-          </div>
-          <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3">
-            <div className="text-lg font-bold">{retention['1h_days']} j</div>
-            <div className="text-xs text-zinc-500">Moyenne 1 h</div>
-          </div>
-        </div>
-      </Card>
-
-      <Card className="p-5 space-y-5">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold flex items-center gap-2">
-              <Bell className="h-4 w-4 text-violet-500" />
-              Notifications (Gotify, ntfy, Webhook)
-            </h2>
-            <p className="text-xs text-zinc-500 mt-0.5">
-              Les jetons sont chiffrés en AES-256-GCM en base. Configurez les seuils dans l’onglet Alertes.
-            </p>
-          </div>
-          {editingId && (
-            <Button variant="ghost" size="sm" onClick={resetForm}>
-              <X className="h-3.5 w-3.5" />
-              Annuler l’édition
-            </Button>
-          )}
-        </div>
-
-        {feedback && (
-          <div
-            className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 ${
-              feedback.type === 'ok'
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                : 'border-red-500/40 bg-red-500/10 text-red-500'
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              {feedback.type === 'ok' && <CheckCircle2 className="h-4 w-4 shrink-0" />}
-              {feedback.text}
-            </span>
-            <button type="button" onClick={() => setFeedback(null)}>
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
-
-        <form onSubmit={saveChannel} className="space-y-4 rounded-xl border border-zinc-200/80 dark:border-zinc-800 p-4 bg-zinc-50/50 dark:bg-zinc-900/40">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-zinc-500 mb-1">Type de canal</label>
-              <Select value={kind} onChange={(e) => setKind(e.target.value as NotificationChannel['kind'])}>
-                <option value="gotify">Gotify</option>
-                <option value="ntfy">ntfy</option>
-                <option value="webhook">Webhook JSON</option>
-                <option value="log">Log interne</option>
-              </Select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-zinc-500 mb-1">Nom du canal</label>
-              <Input placeholder="Ex. Mon Gotify" value={name} onChange={(e) => setName(e.target.value)} required />
-            </div>
-          </div>
-
-          {kind !== 'log' && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className={kind === 'gotify' ? 'sm:col-span-2' : 'sm:col-span-3'}>
-                <label className="block text-xs font-medium text-zinc-500 mb-1">URL du serveur</label>
-                <Input type="url" placeholder={urlPlaceholder} value={url} onChange={(e) => setUrl(e.target.value)} required />
-              </div>
-              {kind === 'gotify' && (
-                <div>
-                  <label className="block text-xs font-medium text-zinc-500 mb-1">Priorité (1–10)</label>
-                  <Input
-                    type="number"
-                    min={1}
-                    max={10}
-                    value={priority}
-                    onChange={(e) => setPriority(Math.max(1, Math.min(10, Number(e.target.value) || 5)))}
-                  />
-                </div>
+      {/* Onglets de navigation */}
+      <div className="inline-flex flex-wrap gap-1 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/70 p-1">
+        {tabs.map((t) => {
+          const Icon = t.icon;
+          const active = tab === t.key;
+          return (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setTab(t.key)}
+              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition ${
+                active
+                  ? 'bg-violet-600 text-white shadow-sm'
+                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800/70'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {t.label}
+              {t.badge !== undefined && (
+                <span
+                  className={`rounded-full px-1.5 py-0.2 text-[10px] font-semibold ${
+                    active ? 'bg-white/20 text-white' : 'bg-violet-500/15 text-violet-500'
+                  }`}
+                >
+                  {t.badge}
+                </span>
               )}
-              <div className="sm:col-span-3">
-                <label className="block text-xs font-medium text-zinc-500 mb-1 flex items-center gap-1.5">
-                  <KeyRound className="h-3.5 w-3.5" />
-                  {kind === 'gotify' ? 'Jeton d’application Gotify' : 'Jeton Bearer (optionnel)'}
-                </label>
-                <Input
-                  type="password"
-                  placeholder={secretPlaceholder}
-                  value={secret}
-                  onChange={(e) => setSecret(e.target.value)}
-                  required={kind === 'gotify' && !editingHasSecret}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ONGLET 1 : GÉNÉRAL & MODULES */}
+      {tab === 'general' && (
+        <div className="space-y-5">
+          <Card className="p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="h-9 w-9 rounded-xl bg-violet-500/10 text-violet-500 flex items-center justify-center shrink-0">
+                {dark ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold">Thème de l’interface</h2>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Actuellement en mode {dark ? 'sombre' : 'clair'}. Basculable à tout moment.
+                </p>
+              </div>
+            </div>
+            <Button onClick={onToggleTheme}>{dark ? 'Passer en mode clair' : 'Passer en mode sombre'}</Button>
+          </Card>
+
+          <Card className="p-5 space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="h-9 w-9 rounded-xl bg-violet-500/10 text-violet-500 flex items-center justify-center shrink-0 mt-0.5">
+                  <Shield className="h-4 w-4" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-sm font-semibold">Module Sécurité & Audit réseau</h2>
+                    <Badge tone={securityConfig.security_enabled ? 'ok' : 'neutral'}>
+                      {securityConfig.security_enabled ? 'Activé' : 'Désactivé'}
+                    </Badge>
+                    {secSavedMsg && (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-emerald-500">
+                        <CheckCircle2 className="h-3 w-3" /> {secSavedMsg}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Affiché uniquement dans la vue détaillée de chaque serveur pour garder le tableau de bord épuré.
+                  </p>
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={securityConfig.security_enabled}
+                disabled={savingSec}
+                onChange={(v) => void updateSecOption('security_enabled', v)}
+              />
+            </div>
+
+            <div
+              className={`space-y-2.5 pt-2 border-t border-zinc-200/70 dark:border-zinc-800 transition-opacity ${
+                securityConfig.security_enabled ? 'opacity-100' : 'opacity-45 pointer-events-none'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-4 rounded-xl border border-zinc-200/70 dark:border-zinc-800 p-3.5 bg-zinc-50/50 dark:bg-zinc-900/30">
+                <div className="flex items-start gap-3 min-w-0">
+                  <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold">Fail2ban (détection & configuration)</div>
+                    <p className="text-[11px] text-zinc-500 mt-0.5">
+                      Détecte l’état de Fail2ban et ses prisons, et permet d’installer/configurer une protection SSH basique depuis l’UI.
+                    </p>
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={securityConfig.security_fail2ban}
+                  disabled={!securityConfig.security_enabled || savingSec}
+                  onChange={(v) => void updateSecOption('security_fail2ban', v)}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-4 rounded-xl border border-zinc-200/70 dark:border-zinc-800 p-3.5 bg-zinc-50/50 dark:bg-zinc-900/30">
+                <div className="flex items-start gap-3 min-w-0">
+                  <Flame className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold">Pare-feu (UFW, firewalld, nftables, iptables)</div>
+                    <p className="text-[11px] text-zinc-500 mt-0.5">
+                      Détecte le pare-feu actif, la politique entrante et les règles de ports autorisés ou bloqués en lecture seule.
+                    </p>
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={securityConfig.security_firewall}
+                  disabled={!securityConfig.security_enabled || savingSec}
+                  onChange={(v) => void updateSecOption('security_firewall', v)}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-4 rounded-xl border border-zinc-200/70 dark:border-zinc-800 p-3.5 bg-zinc-50/50 dark:bg-zinc-900/30">
+                <div className="flex items-start gap-3 min-w-0">
+                  <Network className="h-4 w-4 text-violet-500 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold">Ports ouverts & évaluation des risques</div>
+                    <p className="text-[11px] text-zinc-500 mt-0.5">
+                      Liste les ports TCP/UDP en écoute, identifie le service associé et signale les ports exposés à risque.
+                    </p>
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={securityConfig.security_ports}
+                  disabled={!securityConfig.security_enabled || savingSec}
+                  onChange={(v) => void updateSecOption('security_ports', v)}
                 />
               </div>
             </div>
+          </Card>
+        </div>
+      )}
+
+      {/* ONGLET 2 : NOTIFICATIONS */}
+      {tab === 'notifications' && (
+        <Card className="p-5 space-y-5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold flex items-center gap-2">
+                <Bell className="h-4 w-4 text-violet-500" />
+                Canaux de notification (Gotify, ntfy, Webhook)
+              </h2>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                Les jetons sont chiffrés en AES-256-GCM en base. Configurez les seuils dans l’onglet Alertes.
+              </p>
+            </div>
+            {editingId && (
+              <Button variant="ghost" size="sm" onClick={resetForm}>
+                <X className="h-3.5 w-3.5" />
+                Annuler l’édition
+              </Button>
+            )}
+          </div>
+
+          {feedback && (
+            <div
+              className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 ${
+                feedback.type === 'ok'
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                  : 'border-red-500/40 bg-red-500/10 text-red-500'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                {feedback.type === 'ok' && <CheckCircle2 className="h-4 w-4 shrink-0" />}
+                {feedback.text}
+              </span>
+              <button type="button" onClick={() => setFeedback(null)}>
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           )}
 
-          {/* Choix des événements */}
-          <div className="space-y-2">
-            <div className="text-xs font-medium text-zinc-500">Être alerté pour :</div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {EVENT_OPTIONS.map((opt) => {
-                const checked = events.includes(opt.key);
+          <form onSubmit={saveChannel} className="space-y-4 rounded-xl border border-zinc-200/80 dark:border-zinc-800 p-4 bg-zinc-50/50 dark:bg-zinc-900/40">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-zinc-500 mb-1">Type de canal</label>
+                <Select value={kind} onChange={(e) => setKind(e.target.value as NotificationChannel['kind'])}>
+                  <option value="gotify">Gotify</option>
+                  <option value="ntfy">ntfy</option>
+                  <option value="webhook">Webhook JSON</option>
+                  <option value="log">Log interne</option>
+                </Select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-500 mb-1">Nom du canal</label>
+                <Input placeholder="Ex. Mon Gotify" value={name} onChange={(e) => setName(e.target.value)} required />
+              </div>
+            </div>
+
+            {kind !== 'log' && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className={kind === 'gotify' ? 'sm:col-span-2' : 'sm:col-span-3'}>
+                  <label className="block text-xs font-medium text-zinc-500 mb-1">URL du serveur</label>
+                  <Input type="url" placeholder={urlPlaceholder} value={url} onChange={(e) => setUrl(e.target.value)} required />
+                </div>
+                {kind === 'gotify' && (
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-500 mb-1">Priorité (1–10)</label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={10}
+                      value={priority}
+                      onChange={(e) => setPriority(Math.max(1, Math.min(10, Number(e.target.value) || 5)))}
+                    />
+                  </div>
+                )}
+                <div className="sm:col-span-3">
+                  <label className="block text-xs font-medium text-zinc-500 mb-1 flex items-center gap-1.5">
+                    <KeyRound className="h-3.5 w-3.5" />
+                    {kind === 'gotify' ? 'Jeton d’application Gotify' : 'Jeton Bearer (optionnel)'}
+                  </label>
+                  <Input
+                    type="password"
+                    placeholder={secretPlaceholder}
+                    value={secret}
+                    onChange={(e) => setSecret(e.target.value)}
+                    required={kind === 'gotify' && !editingHasSecret}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-zinc-500">Être alerté pour :</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {EVENT_OPTIONS.map((opt) => {
+                  const checked = events.includes(opt.key);
+                  return (
+                    <label
+                      key={opt.key}
+                      className={`flex items-start gap-2.5 rounded-lg border p-2.5 cursor-pointer transition text-xs ${
+                        checked
+                          ? 'border-violet-500/50 bg-violet-500/10'
+                          : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleEvent(opt.key)}
+                        className="mt-0.5 rounded accent-violet-600"
+                      />
+                      <div className="min-w-0">
+                        <div className="font-medium">{opt.label}</div>
+                        <div className="text-[11px] text-zinc-500">{opt.desc}</div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <Button type="submit" variant="primary" disabled={saving}>
+                <Plus className="h-4 w-4" />
+                {saving ? 'Enregistrement…' : editingId ? 'Enregistrer les modifications' : 'Ajouter le canal'}
+              </Button>
+            </div>
+          </form>
+
+          {channels.length === 0 ? (
+            <p className="text-xs text-zinc-500 text-center py-4">Aucun canal de notification configuré.</p>
+          ) : (
+            <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800">
+              {channels.map((c) => {
+                const cfg = parseChannelConfig(c.config_json);
                 return (
-                  <label
-                    key={opt.key}
-                    className={`flex items-start gap-2.5 rounded-lg border p-2.5 cursor-pointer transition text-xs ${
-                      checked
-                        ? 'border-violet-500/50 bg-violet-500/10'
-                        : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700'
+                  <div
+                    key={c.id}
+                    className={`py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                      c.enabled ? '' : 'opacity-60'
                     }`}
                   >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleEvent(opt.key)}
-                      className="mt-0.5 rounded accent-violet-600"
-                    />
-                    <div className="min-w-0">
-                      <div className="font-medium">{opt.label}</div>
-                      <div className="text-[11px] text-zinc-500">{opt.desc}</div>
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Badge tone="accent">{c.kind.toUpperCase()}</Badge>
+                        <span className="font-semibold text-sm">{c.name}</span>
+                        {!c.enabled && <Badge tone="neutral">En pause</Badge>}
+                        {c.has_secret && (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-500">
+                            <KeyRound className="h-3 w-3" /> Jeton configuré
+                          </span>
+                        )}
+                      </div>
+                      {cfg.url && (
+                        <div className="text-xs font-mono text-zinc-500 truncate">{cfg.url}</div>
+                      )}
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {(c.events || []).map((ev) => (
+                          <span
+                            key={ev}
+                            className="rounded bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-600 dark:text-zinc-400"
+                          >
+                            {EVENT_LABELS[ev] || ev}
+                          </span>
+                        ))}
+                      </div>
                     </div>
-                  </label>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        size="sm"
+                        variant="default"
+                        disabled={testingId === c.id}
+                        onClick={() => handleTest(c)}
+                        title="Envoyer une notification de test"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        {testingId === c.id ? 'Test…' : 'Tester'}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => handleToggleEnabled(c)}
+                        title={c.enabled ? 'Mettre en pause' : 'Activer'}
+                      >
+                        {c.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => startEdit(c)} title="Modifier">
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="hover:text-red-500"
+                        title="Supprimer"
+                        onClick={async () => {
+                          await api.deleteChannel(c.id);
+                          if (editingId === c.id) resetForm();
+                          await load();
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
                 );
               })}
             </div>
-          </div>
+          )}
+        </Card>
+      )}
 
-          <div className="flex justify-end">
-            <Button type="submit" variant="primary" disabled={saving}>
-              <Plus className="h-4 w-4" />
-              {saving ? 'Enregistrement…' : editingId ? 'Enregistrer les modifications' : 'Ajouter le canal'}
-            </Button>
-          </div>
-        </form>
+      {/* ONGLET 3 : STOCKAGE & SYSTÈME */}
+      {tab === 'system' && (
+        <div className="space-y-5">
+          <Card className="p-5 space-y-3">
+            <h2 className="text-sm font-semibold flex items-center gap-2">
+              <Database className="h-4 w-4 text-violet-500" />
+              Politique de rétention & Downsampling (SQLite WAL)
+            </h2>
+            <p className="text-xs text-zinc-500">
+              Les métriques anciennes sont automatiquement agrégées en arrière-plan pour garder une base légère et rapide.
+            </p>
+            <div className="grid grid-cols-3 gap-3 pt-1 text-center">
+              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3.5 bg-zinc-50/50 dark:bg-zinc-900/30">
+                <div className="text-xl font-bold">{retention.raw_hours} h</div>
+                <div className="text-xs text-zinc-500 mt-0.5">Brut (10 s)</div>
+              </div>
+              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3.5 bg-zinc-50/50 dark:bg-zinc-900/30">
+                <div className="text-xl font-bold">{retention['5m_days']} j</div>
+                <div className="text-xs text-zinc-500 mt-0.5">Moyenne 5 min</div>
+              </div>
+              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3.5 bg-zinc-50/50 dark:bg-zinc-900/30">
+                <div className="text-xl font-bold">{retention['1h_days']} j</div>
+                <div className="text-xs text-zinc-500 mt-0.5">Moyenne 1 h</div>
+              </div>
+            </div>
+          </Card>
 
-        {/* Liste des canaux */}
-        {channels.length === 0 ? (
-          <p className="text-xs text-zinc-500 text-center py-4">Aucun canal de notification configuré.</p>
-        ) : (
-          <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800">
-            {channels.map((c) => {
-              const cfg = parseChannelConfig(c.config_json);
-              return (
-                <div
-                  key={c.id}
-                  className={`py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                    c.enabled ? '' : 'opacity-60'
-                  }`}
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <Badge tone="accent">{c.kind.toUpperCase()}</Badge>
-                      <span className="font-semibold text-sm">{c.name}</span>
-                      {!c.enabled && <Badge tone="neutral">En pause</Badge>}
-                      {c.has_secret && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-emerald-500">
-                          <KeyRound className="h-3 w-3" /> Jeton configuré
-                        </span>
-                      )}
-                    </div>
-                    {cfg.url && (
-                      <div className="text-xs font-mono text-zinc-500 truncate">{cfg.url}</div>
-                    )}
-                    <div className="flex flex-wrap gap-1 pt-0.5">
-                      {(c.events || []).map((ev) => (
-                        <span
-                          key={ev}
-                          className="rounded bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-600 dark:text-zinc-400"
-                        >
-                          {EVENT_LABELS[ev] || ev}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <Button
-                      size="sm"
-                      variant="default"
-                      disabled={testingId === c.id}
-                      onClick={() => handleTest(c)}
-                      title="Envoyer une notification de test"
-                    >
-                      <Send className="h-3.5 w-3.5" />
-                      {testingId === c.id ? 'Test…' : 'Tester'}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => handleToggleEnabled(c)}
-                      title={c.enabled ? 'Mettre en pause' : 'Activer'}
-                    >
-                      {c.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => startEdit(c)} title="Modifier">
-                      <Pencil className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="hover:text-red-500"
-                      title="Supprimer"
-                      onClick={async () => {
-                        await api.deleteChannel(c.id);
-                        if (editingId === c.id) resetForm();
-                        await load();
-                      }}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </Card>
+          <Card className="p-5 space-y-2">
+            <h2 className="text-sm font-semibold">À propos de MoeNito</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 text-xs">
+              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3 flex items-center justify-between">
+                <span className="text-zinc-500">Version du Hub</span>
+                <span className="font-mono font-semibold">v{version}</span>
+              </div>
+              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3 flex items-center justify-between">
+                <span className="text-zinc-500">Base de données</span>
+                <span className="font-mono font-semibold">SQLite WAL</span>
+              </div>
+            </div>
+          </Card>
+        </div>
+      )}
     </div>
   );
 }

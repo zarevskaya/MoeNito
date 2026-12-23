@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -45,7 +46,58 @@ func (s *OSUpdateService) StartAction(ctx context.Context, agentID, action strin
 	default:
 		return nil, errors.New("action OS non supportée")
 	}
+	return s.startCommand(ctx, agentID, action, nil)
+}
 
+func (s *OSUpdateService) StartFail2banConfigure(ctx context.Context, agentID string, params protocol.Fail2banConfigParams) (*repository.OSUpdateJob, error) {
+	if params.Enabled {
+		if params.SSHPort == 0 {
+			params.SSHPort = 22
+		}
+		if params.SSHPort < 1 || params.SSHPort > 65535 {
+			return nil, errors.New("port SSH invalide (1–65535)")
+		}
+		if params.MaxRetry == 0 {
+			params.MaxRetry = 5
+		}
+		if params.MaxRetry < 2 || params.MaxRetry > 20 {
+			return nil, errors.New("maxretry invalide (2–20)")
+		}
+		if params.FindTime == 0 {
+			params.FindTime = 10
+		}
+		if params.FindTime < 1 || params.FindTime > 1440 {
+			return nil, errors.New("findtime invalide (1–1440 min)")
+		}
+		if params.BanTime == 0 {
+			params.BanTime = 60
+		}
+		if params.BanTime < 5 || params.BanTime > 43200 {
+			return nil, errors.New("bantime invalide (5–43200 min)")
+		}
+		var cleanIPs []string
+		for _, raw := range params.IgnoreIPs {
+			v := strings.TrimSpace(raw)
+			if v == "" {
+				continue
+			}
+			if _, err := netip.ParsePrefix(v); err != nil {
+				if _, err2 := netip.ParseAddr(v); err2 != nil {
+					return nil, errors.New("adresse IP ou CIDR invalide dans ignoreip : " + v)
+				}
+			}
+			cleanIPs = append(cleanIPs, v)
+		}
+		params.IgnoreIPs = cleanIPs
+	}
+	rawParams, err := json.Marshal(params)
+	if err != nil {
+		return nil, err
+	}
+	return s.startCommand(ctx, agentID, protocol.ActionFail2banConfigure, rawParams)
+}
+
+func (s *OSUpdateService) startCommand(ctx context.Context, agentID, action string, params json.RawMessage) (*repository.OSUpdateJob, error) {
 	ag, err := s.agents.GetByID(ctx, agentID)
 	if err != nil || ag == nil {
 		return nil, errors.New("serveur introuvable")
@@ -91,6 +143,7 @@ func (s *OSUpdateService) StartAction(ctx context.Context, agentID, action strin
 	raw, err := protocol.EncodeEnvelope(protocol.TypeCommand, time.Now().Unix(), protocol.CommandPayload{
 		JobID:  jobID,
 		Action: action,
+		Params: params,
 	})
 	if err != nil {
 		s.popRunning(agentID, jobID)
@@ -152,9 +205,16 @@ func (s *OSUpdateService) HandleCommandResult(ctx context.Context, agentID strin
 	if len(p.OSUpdates) > 0 {
 		s.state.SetExtension(agentID, "os_updates", p.OSUpdates)
 	}
+	if len(p.Security) > 0 {
+		s.state.SetExtension(agentID, "security", p.Security)
+	}
 	var parsedOS json.RawMessage
 	if len(p.OSUpdates) > 0 {
 		parsedOS = p.OSUpdates
+	}
+	var parsedSec json.RawMessage
+	if len(p.Security) > 0 {
+		parsedSec = p.Security
 	}
 	s.state.Broadcast("os_job_result", map[string]any{
 		"agent_id":    agentID,
@@ -163,6 +223,7 @@ func (s *OSUpdateService) HandleCommandResult(ctx context.Context, agentID strin
 		"error":       p.Error,
 		"duration_ms": p.DurationMs,
 		"os_updates":  parsedOS,
+		"security":    parsedSec,
 		"ts":          time.Now().Unix(),
 	})
 }

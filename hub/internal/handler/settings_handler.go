@@ -58,7 +58,14 @@ func (h *SettingsHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().Unix()
-	allowed := map[string]bool{"theme": true, "instance_name": true}
+	allowed := map[string]bool{
+		"theme":             true,
+		"instance_name":     true,
+		"security_enabled":  true,
+		"security_fail2ban": true,
+		"security_firewall": true,
+		"security_ports":    true,
+	}
 	for k, v := range body {
 		if !allowed[k] {
 			continue

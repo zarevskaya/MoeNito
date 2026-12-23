@@ -24,18 +24,20 @@ type Fail2banInfo struct {
 }
 
 type OpenPort struct {
-	Port        int    `json:"port"`
-	Proto       string `json:"proto"`       // "tcp" | "udp"
-	Bind        string `json:"bind"`        // "0.0.0.0" | "::" | "127.0.0.1" | ...
-	Exposed     bool   `json:"exposed"`     // true si non-loopback
-	Service     string `json:"service"`     // ex. "SSH", "HTTP", "PostgreSQL"
-	Description string `json:"description"` // ex. "Accès shell distant"
-	Risk        string `json:"risk"`        // "safe" | "warning" | "danger"
-	Reason      string `json:"reason"`      // explication du niveau de risque
+	Port          int    `json:"port"`
+	Proto         string `json:"proto"`                    // "tcp" | "udp"
+	Bind          string `json:"bind"`                     // "0.0.0.0" | "::" | "127.0.0.1" | ...
+	Exposed       bool   `json:"exposed"`                  // true si non-loopback
+	Service       string `json:"service"`                  // ex. "SSH", "HTTP", "PostgreSQL"
+	Description   string `json:"description"`              // ex. "Accès shell distant"
+	Risk          string `json:"risk"`                     // "safe" | "warning" | "danger"
+	Reason        string `json:"reason"`                   // explication du niveau de risque
+	FirewallState string `json:"firewall_state,omitempty"` // "allowed" | "blocked" | "no_firewall" | "local"
 }
 
 type SecurityInfo struct {
 	Fail2ban     Fail2banInfo `json:"fail2ban"`
+	Firewall     FirewallInfo `json:"firewall"`
 	Ports        []OpenPort   `json:"ports"`
 	DangerCount  int          `json:"danger_count"`
 	WarningCount int          `json:"warning_count"`
@@ -58,6 +60,13 @@ func NewSecurityCollector() *SecurityCollector {
 
 func (c *SecurityCollector) Name() string { return "security" }
 
+func (c *SecurityCollector) InvalidateCache() {
+	c.mu.Lock()
+	c.cached = nil
+	c.cachedAt = time.Time{}
+	c.mu.Unlock()
+}
+
 func (c *SecurityCollector) Collect(_ context.Context) (json.RawMessage, error) {
 	c.mu.Lock()
 	if c.cached != nil && time.Since(c.cachedAt) < c.ttl {
@@ -78,14 +87,16 @@ func (c *SecurityCollector) Collect(_ context.Context) (json.RawMessage, error) 
 
 func collectSecurityInfo() *SecurityInfo {
 	f2b := detectFail2ban()
+	fw := detectFirewall()
 	ports := detectOpenPorts(f2b.Active)
 
 	var danger, warn, exposed int
-	for _, p := range ports {
-		if p.Exposed {
+	for i := range ports {
+		ports[i].FirewallState = matchPortFirewall(ports[i], fw)
+		if ports[i].Exposed {
 			exposed++
 		}
-		switch p.Risk {
+		switch ports[i].Risk {
 		case "danger":
 			danger++
 		case "warning":
@@ -95,6 +106,7 @@ func collectSecurityInfo() *SecurityInfo {
 
 	return &SecurityInfo{
 		Fail2ban:     f2b,
+		Firewall:     fw,
 		Ports:        ports,
 		DangerCount:  danger,
 		WarningCount: warn,

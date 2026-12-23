@@ -72,3 +72,87 @@ enabled = false
 		t.Fatalf("unexpected jails: %+v", jails)
 	}
 }
+
+func TestParseUFWRulesAndMatch(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "user.rules")
+	content := `
+### RULES ###
+
+### tuple ### limit tcp 22 0.0.0.0/0 any 0.0.0.0/0 in
+-A ufw-user-input -p tcp --dport 22 -m conntrack --ctstate NEW -m recent --set
+
+### tuple ### allow tcp 80 0.0.0.0/0 any 0.0.0.0/0 in
+-A ufw-user-input -p tcp --dport 80 -j ACCEPT
+
+### tuple ### allow tcp 8000:8010 0.0.0.0/0 any 192.168.1.0/24 in
+### tuple ### deny tcp 3306 0.0.0.0/0 any 0.0.0.0/0 in
+### tuple ### allow tcp 443 0.0.0.0/0 any 0.0.0.0/0 out
+`
+	if err := os.WriteFile(f, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rules := parseUFWRulesFile(f)
+	if len(rules) != 4 {
+		t.Fatalf("expected 4 inbound rules, got %d: %+v", len(rules), rules)
+	}
+	fw := FirewallInfo{
+		Detected:     true,
+		Active:       true,
+		Backend:      "ufw",
+		DefaultInput: "deny",
+		Rules:        rules,
+	}
+	if got := matchPortFirewall(OpenPort{Port: 22, Proto: "tcp", Exposed: true}, fw); got != "allowed" {
+		t.Fatalf("expected 22 allowed, got %s", got)
+	}
+	if got := matchPortFirewall(OpenPort{Port: 8005, Proto: "tcp", Exposed: true}, fw); got != "allowed" {
+		t.Fatalf("expected 8005 allowed by range, got %s", got)
+	}
+	if got := matchPortFirewall(OpenPort{Port: 3306, Proto: "tcp", Exposed: true}, fw); got != "blocked" {
+		t.Fatalf("expected 3306 blocked, got %s", got)
+	}
+	if got := matchPortFirewall(OpenPort{Port: 9999, Proto: "tcp", Exposed: true}, fw); got != "blocked" {
+		t.Fatalf("expected 9999 blocked by default deny, got %s", got)
+	}
+	if got := matchPortFirewall(OpenPort{Port: 5432, Proto: "tcp", Exposed: false}, fw); got != "local" {
+		t.Fatalf("expected loopback port to be local, got %s", got)
+	}
+}
+
+func TestParseNftablesAndIPTables(t *testing.T) {
+	dir := t.TempDir()
+	nftFile := filepath.Join(dir, "nftables.conf")
+	nftContent := `
+table inet filter {
+  chain input {
+    type filter hook input priority 0; policy drop;
+    tcp dport { 22, 80, 443 } accept
+    udp dport 51820 accept
+  }
+}
+`
+	if err := os.WriteFile(nftFile, []byte(nftContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pol, rules := parseNftablesFile(nftFile)
+	if pol != "deny" || len(rules) != 4 {
+		t.Fatalf("unexpected nftables parse: pol=%s rules=%+v", pol, rules)
+	}
+
+	iptFile := filepath.Join(dir, "rules.v4")
+	iptContent := `
+*filter
+:INPUT DROP [0:0]
+-A INPUT -p tcp --dport 22 -j ACCEPT
+-A INPUT -p udp --dport 53 -j DROP
+COMMIT
+`
+	if err := os.WriteFile(iptFile, []byte(iptContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ipol, irules := parseIPTablesFile(iptFile)
+	if ipol != "deny" || len(irules) != 2 {
+		t.Fatalf("unexpected iptables parse: pol=%s rules=%+v", ipol, irules)
+	}
+}

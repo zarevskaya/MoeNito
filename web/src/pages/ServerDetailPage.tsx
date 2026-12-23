@@ -5,17 +5,29 @@ import {
   ArrowUpCircle,
   Box,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Flame,
   Globe,
   HardDrive,
   Lock,
+  Settings2,
   Shield,
   ShieldAlert,
   ShieldCheck,
   ShieldOff,
 } from 'lucide-react';
-import { api, type Agent, type ContainerStat, type MetricPoint } from '../lib/api';
+import {
+  api,
+  type Agent,
+  type ContainerStat,
+  type Fail2banConfigParams,
+  type MetricPoint,
+  type SecurityModulesConfig,
+} from '../lib/api';
 import { fmtBytes, fmtPct, fmtUptime } from '../lib/format';
 import { MetricCharts } from '../components/charts/MetricCharts';
+import { Fail2banModal } from '../components/Fail2banModal';
 import { Badge, Button, Card, ProgressBar } from '../components/ui/Primitives';
 
 const RANGES = [
@@ -27,17 +39,24 @@ const RANGES = [
 
 export function ServerDetailPage({
   agent,
+  securityConfig,
   onBack,
   onOpenUpdates,
+  onConfigureFail2ban,
 }: {
   agent: Agent;
+  securityConfig: SecurityModulesConfig;
   onBack: () => void;
   onOpenUpdates?: () => void;
+  onConfigureFail2ban?: (agent: Agent, params: Fail2banConfigParams) => Promise<boolean>;
 }) {
   const [range, setRange] = useState('1h');
   const [points, setPoints] = useState<MetricPoint[]>([]);
   const [containers, setContainers] = useState<ContainerStat[]>([]);
   const [portFilter, setPortFilter] = useState<'all' | 'risk' | 'exposed'>('all');
+  const [showFwRules, setShowFwRules] = useState(false);
+  const [f2bModalOpen, setF2bModalOpen] = useState(false);
+  const [f2bBusy, setF2bBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -185,152 +204,297 @@ export function ServerDetailPage({
         </Card>
       )}
 
-      {/* Sécurité : Fail2ban & Ports ouverts */}
-      {agent.extensions?.security && (() => {
-        const sec = agent.extensions.security;
-        const f2b = sec.fail2ban;
-        const allPorts = sec.ports || [];
-        const filteredPorts = allPorts.filter((p) => {
-          if (portFilter === 'risk') return p.risk === 'danger' || p.risk === 'warning';
-          if (portFilter === 'exposed') return p.exposed;
-          return true;
-        });
+      {/* Sécurité : Fail2ban, Pare-feu & Ports ouverts (optionnel dans Paramètres) */}
+      {securityConfig.security_enabled &&
+        (securityConfig.security_fail2ban || securityConfig.security_firewall || securityConfig.security_ports) &&
+        agent.extensions?.security &&
+        (() => {
+          const sec = agent.extensions.security;
+          const f2b = sec.fail2ban;
+          const fw = sec.firewall;
+          const fwRules = fw?.rules || [];
+          const allPorts = sec.ports || [];
+          const filteredPorts = allPorts.filter((p) => {
+            if (portFilter === 'risk') return p.risk === 'danger' || p.risk === 'warning';
+            if (portFilter === 'exposed') return p.exposed;
+            return true;
+          });
 
-        return (
-          <Card className="p-4 sm:p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold flex items-center gap-2">
-                <Shield className="h-4 w-4 text-violet-500" />
-                Sécurité & Ports ouverts
-              </h3>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {sec.danger_count > 0 && (
-                  <Badge tone="err">
-                    <ShieldAlert className="h-3 w-3" />
-                    {sec.danger_count} dangereux
-                  </Badge>
-                )}
-                {sec.warning_count > 0 && (
-                  <Badge tone="warn">
-                    <AlertTriangle className="h-3 w-3" />
-                    {sec.warning_count} à surveiller
-                  </Badge>
-                )}
-                {sec.danger_count === 0 && sec.warning_count === 0 && (
-                  <Badge tone="ok">
-                    <ShieldCheck className="h-3 w-3" />
-                    RAS
-                  </Badge>
-                )}
-              </div>
-            </div>
+          const fwName =
+            fw?.backend === 'ufw'
+              ? 'UFW'
+              : fw?.backend === 'firewalld'
+                ? 'firewalld'
+                : fw?.backend === 'nftables'
+                  ? 'nftables'
+                  : fw?.backend === 'iptables'
+                    ? 'iptables'
+                    : 'Pare-feu';
 
-            {/* Bloc Fail2ban */}
-            <div
-              className={`rounded-xl border p-3.5 flex flex-wrap items-center justify-between gap-3 ${
-                f2b.active
-                  ? 'border-emerald-500/30 bg-emerald-500/5'
-                  : f2b.installed
-                    ? 'border-amber-500/35 bg-amber-500/5'
-                    : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-900/40'
-              }`}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                {f2b.active ? (
-                  <ShieldCheck className="h-5 w-5 text-emerald-500 shrink-0" />
-                ) : f2b.installed ? (
-                  <ShieldAlert className="h-5 w-5 text-amber-500 shrink-0" />
-                ) : (
-                  <ShieldOff className="h-5 w-5 text-zinc-400 shrink-0" />
-                )}
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-semibold">Fail2ban</span>
-                    <Badge tone={f2b.active ? 'ok' : f2b.installed ? 'warn' : 'neutral'}>
-                      {f2b.active ? 'Actif' : f2b.installed ? 'Installé mais inactif' : 'Non installé'}
-                    </Badge>
-                  </div>
-                  <p className="text-xs text-zinc-500 mt-0.5">
-                    {f2b.active
-                      ? f2b.jails && f2b.jails.length > 0
-                        ? `Prisons actives : ${f2b.jails.join(', ')}`
-                        : 'Service fail2ban-server en cours d’exécution.'
-                      : f2b.installed
-                        ? 'Fail2ban est présent sur le serveur mais le service ne tourne pas.'
-                        : 'Aucune protection anti-bruteforce Fail2ban détectée sur ce serveur.'}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Filtres Ports ouverts */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div className="text-xs text-zinc-500">
-                {allPorts.length} port{allPorts.length > 1 ? 's' : ''} en écoute · {sec.exposed_count} exposé{sec.exposed_count > 1 ? 's' : ''} sur le réseau
-              </div>
-              <div className="inline-flex rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-0.5 text-xs">
-                {[
-                  { k: 'all', label: `Tous (${allPorts.length})` },
-                  { k: 'risk', label: `Risques (${sec.danger_count + sec.warning_count})` },
-                  { k: 'exposed', label: `Exposés (${sec.exposed_count})` },
-                ].map((opt) => (
-                  <button
-                    key={opt.k}
-                    type="button"
-                    onClick={() => setPortFilter(opt.k as 'all' | 'risk' | 'exposed')}
-                    className={`px-2.5 py-1 rounded-md font-medium transition ${
-                      portFilter === opt.k
-                        ? 'bg-violet-600 text-white'
-                        : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Liste des ports */}
-            {filteredPorts.length === 0 ? (
-              <p className="text-xs text-zinc-500 py-4 text-center">Aucun port dans cette catégorie.</p>
-            ) : (
-              <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800">
-                {filteredPorts.map((p) => (
-                  <div
-                    key={`${p.proto}:${p.port}:${p.bind}`}
-                    className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
-                          {p.port}/{p.proto.toUpperCase()}
-                        </span>
-                        <span className="font-medium text-sm">{p.service}</span>
-                        <span className="text-xs text-zinc-500">— {p.description}</span>
-                      </div>
-                      <p className="text-[11px] text-zinc-500">{p.reason}</p>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                      <span className="inline-flex items-center gap-1 text-[11px] font-mono text-zinc-500">
-                        {p.exposed ? (
-                          <Globe className="h-3 w-3 text-amber-500" />
-                        ) : (
-                          <Lock className="h-3 w-3 text-emerald-500" />
-                        )}
-                        {p.exposed ? p.bind : 'Local'}
-                      </span>
-                      <Badge tone={p.risk === 'danger' ? 'err' : p.risk === 'warning' ? 'warn' : 'ok'}>
-                        {p.risk === 'danger' ? 'Dangereux' : p.risk === 'warning' ? 'À surveiller' : 'OK'}
+          return (
+            <Card className="p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold flex items-center gap-2">
+                  <Shield className="h-4 w-4 text-violet-500" />
+                  Sécurité & Réseau
+                </h3>
+                {securityConfig.security_ports && (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {sec.danger_count > 0 && (
+                      <Badge tone="err">
+                        <ShieldAlert className="h-3 w-3" />
+                        {sec.danger_count} dangereux
                       </Badge>
+                    )}
+                    {sec.warning_count > 0 && (
+                      <Badge tone="warn">
+                        <AlertTriangle className="h-3 w-3" />
+                        {sec.warning_count} à surveiller
+                      </Badge>
+                    )}
+                    {sec.danger_count === 0 && sec.warning_count === 0 && (
+                      <Badge tone="ok">
+                        <ShieldCheck className="h-3 w-3" />
+                        RAS
+                      </Badge>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Cartes Fail2ban & Pare-feu */}
+              {(securityConfig.security_fail2ban || securityConfig.security_firewall) && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  {/* Bloc Fail2ban */}
+                  {securityConfig.security_fail2ban && (
+                    <div
+                      className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 ${
+                        f2b.active
+                          ? 'border-emerald-500/30 bg-emerald-500/5'
+                          : f2b.installed
+                            ? 'border-amber-500/35 bg-amber-500/5'
+                            : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-900/40'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-3 min-w-0">
+                          {f2b.active ? (
+                            <ShieldCheck className="h-5 w-5 text-emerald-500 shrink-0 mt-0.5" />
+                          ) : f2b.installed ? (
+                            <ShieldAlert className="h-5 w-5 text-amber-500 shrink-0 mt-0.5" />
+                          ) : (
+                            <ShieldOff className="h-5 w-5 text-zinc-400 shrink-0 mt-0.5" />
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-semibold">Fail2ban</span>
+                              <Badge tone={f2b.active ? 'ok' : f2b.installed ? 'warn' : 'neutral'}>
+                                {f2b.active ? 'Actif' : f2b.installed ? 'Inactif' : 'Non installé'}
+                              </Badge>
+                            </div>
+                            <p className="text-xs text-zinc-500 mt-1">
+                              {f2b.active
+                                ? f2b.jails && f2b.jails.length > 0
+                                  ? `Prisons actives : ${f2b.jails.join(', ')}`
+                                  : 'Service fail2ban-server actif.'
+                                : f2b.installed
+                                  ? 'Installé mais le service est arrêté.'
+                                  : 'Aucune protection anti-bruteforce détectée.'}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                      {onConfigureFail2ban && agent.status === 'online' && (
+                        <div className="flex justify-end">
+                          <Button
+                            size="sm"
+                            variant={f2b.active ? 'default' : 'primary'}
+                            onClick={() => setF2bModalOpen(true)}
+                          >
+                            <Settings2 className="h-3.5 w-3.5" />
+                            {f2b.active ? 'Configurer' : f2b.installed ? 'Activer & régler' : 'Installer & activer'}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Bloc Pare-feu */}
+                  {securityConfig.security_firewall && (
+                    <div
+                      className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 ${
+                        fw?.active
+                          ? 'border-emerald-500/30 bg-emerald-500/5'
+                          : fw?.detected
+                            ? 'border-amber-500/35 bg-amber-500/5'
+                            : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-900/40'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <Flame
+                          className={`h-5 w-5 shrink-0 mt-0.5 ${
+                            fw?.active ? 'text-emerald-500' : fw?.detected ? 'text-amber-500' : 'text-zinc-400'
+                          }`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-semibold">{fwName}</span>
+                            <Badge tone={fw?.active ? 'ok' : fw?.detected ? 'warn' : 'neutral'}>
+                              {fw?.active ? 'Actif' : fw?.detected ? 'Inactif' : 'Non détecté'}
+                            </Badge>
+                            {fw?.active && fw.default_input && fw.default_input !== 'unknown' && (
+                              <Badge tone={fw.default_input === 'allow' ? 'warn' : 'accent'}>
+                                Entrée : {fw.default_input.toUpperCase()}
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="text-xs text-zinc-500 mt-1">
+                            {fw?.active
+                              ? fwRules.length > 0
+                                ? `${fwRules.length} règle${fwRules.length > 1 ? 's' : ''} entrante${fwRules.length > 1 ? 's' : ''} détectée${fwRules.length > 1 ? 's' : ''}.`
+                                : 'Pare-feu actif (aucune règle explicite détectée).'
+                              : fw?.detected
+                                ? `${fwName} est installé mais désactivé.`
+                                : 'Aucun pare-feu détecté (UFW, firewalld, nftables, iptables).'}
+                          </p>
+                        </div>
+                      </div>
+
+                      {fw?.active && fwRules.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="flex justify-end">
+                            <Button size="sm" variant="ghost" onClick={() => setShowFwRules((v) => !v)}>
+                              {showFwRules ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                              {showFwRules ? 'Masquer les règles' : `Voir les ${fwRules.length} règles`}
+                            </Button>
+                          </div>
+                          {showFwRules && (
+                            <div className="max-h-44 overflow-y-auto rounded-lg border border-zinc-200/70 dark:border-zinc-800 bg-white/70 dark:bg-zinc-950/60 divide-y divide-zinc-200/60 dark:divide-zinc-800/80 text-xs">
+                              {fwRules.map((r, idx) => (
+                                <div key={`${r.action}-${r.proto}-${r.port}-${idx}`} className="px-2.5 py-1.5 flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <Badge tone={r.action === 'allow' || r.action === 'limit' ? 'ok' : 'err'}>
+                                      {r.action.toUpperCase()}
+                                    </Badge>
+                                    <span className="font-mono font-semibold">
+                                      {r.port}/{r.proto.toUpperCase()}
+                                    </span>
+                                    {r.comment && <span className="text-zinc-500 truncate">({r.comment})</span>}
+                                  </div>
+                                  <span className="text-[11px] font-mono text-zinc-500 shrink-0">{r.source || 'Anywhere'}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Filtres & Liste Ports ouverts */}
+              {securityConfig.security_ports && (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="text-xs text-zinc-500">
+                      {allPorts.length} port{allPorts.length > 1 ? 's' : ''} en écoute · {sec.exposed_count} exposé{sec.exposed_count > 1 ? 's' : ''} sur le réseau
+                    </div>
+                    <div className="inline-flex rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-0.5 text-xs">
+                      {[
+                        { k: 'all', label: `Tous (${allPorts.length})` },
+                        { k: 'risk', label: `Risques (${sec.danger_count + sec.warning_count})` },
+                        { k: 'exposed', label: `Exposés (${sec.exposed_count})` },
+                      ].map((opt) => (
+                        <button
+                          key={opt.k}
+                          type="button"
+                          onClick={() => setPortFilter(opt.k as 'all' | 'risk' | 'exposed')}
+                          className={`px-2.5 py-1 rounded-md font-medium transition ${
+                            portFilter === opt.k
+                              ? 'bg-violet-600 text-white'
+                              : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </Card>
-        );
-      })()}
+
+                  {filteredPorts.length === 0 ? (
+                    <p className="text-xs text-zinc-500 py-4 text-center">Aucun port dans cette catégorie.</p>
+                  ) : (
+                    <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800">
+                      {filteredPorts.map((p) => (
+                        <div
+                          key={`${p.proto}:${p.port}:${p.bind}`}
+                          className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+                                {p.port}/{p.proto.toUpperCase()}
+                              </span>
+                              <span className="font-medium text-sm">{p.service}</span>
+                              <span className="text-xs text-zinc-500">— {p.description}</span>
+                            </div>
+                            <p className="text-[11px] text-zinc-500">{p.reason}</p>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-mono text-zinc-500">
+                              {p.exposed ? (
+                                <Globe className="h-3 w-3 text-amber-500" />
+                              ) : (
+                                <Lock className="h-3 w-3 text-emerald-500" />
+                              )}
+                              {p.exposed ? p.bind : 'Local'}
+                            </span>
+                            {securityConfig.security_firewall && p.exposed && p.firewall_state && (
+                              <Badge
+                                tone={
+                                  p.firewall_state === 'blocked'
+                                    ? 'ok'
+                                    : p.firewall_state === 'allowed'
+                                      ? 'accent'
+                                      : 'neutral'
+                                }
+                              >
+                                {p.firewall_state === 'blocked'
+                                  ? `Bloqué (${fwName})`
+                                  : p.firewall_state === 'allowed'
+                                    ? `Ouvert (${fwName})`
+                                    : 'Sans pare-feu'}
+                              </Badge>
+                            )}
+                            <Badge tone={p.risk === 'danger' ? 'err' : p.risk === 'warning' ? 'warn' : 'ok'}>
+                              {p.risk === 'danger' ? 'Dangereux' : p.risk === 'warning' ? 'À surveiller' : 'OK'}
+                            </Badge>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </Card>
+          );
+        })()}
+
+      {f2bModalOpen && onConfigureFail2ban && (
+        <Fail2banModal
+          agent={agent}
+          busy={f2bBusy}
+          onClose={() => setF2bModalOpen(false)}
+          onSubmit={async (params) => {
+            setF2bBusy(true);
+            const ok = await onConfigureFail2ban(agent, params);
+            setF2bBusy(false);
+            if (ok) setF2bModalOpen(false);
+          }}
+        />
+      )}
 
       {/* Conteneurs Docker */}
       <Card className="p-4 space-y-3">

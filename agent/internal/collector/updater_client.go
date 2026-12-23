@@ -25,7 +25,8 @@ func NewUpdaterClient(sockPath string) *UpdaterClient {
 }
 
 type updaterReq struct {
-	Action string `json:"action"`
+	Action string          `json:"action"`
+	Params json.RawMessage `json:"params,omitempty"`
 }
 
 type updaterMsg struct {
@@ -88,10 +89,11 @@ func (u *UpdaterClient) Available(ctx context.Context) bool {
 	return msg.Type == "pong" && msg.OK
 }
 
-// Run exécute une action ("check", "upgrade" ou "reboot") et diffuse les lignes de log en temps réel.
-func (u *UpdaterClient) Run(ctx context.Context, action string, onLine func(string)) error {
+// Run exécute une action en liste blanche ("check", "upgrade", "autoremove", "reboot", "fail2ban_configure")
+// et diffuse les lignes de log en temps réel.
+func (u *UpdaterClient) Run(ctx context.Context, action string, params json.RawMessage, onLine func(string)) error {
 	switch action {
-	case "check", "upgrade", "reboot", "autoremove":
+	case "check", "upgrade", "reboot", "autoremove", "fail2ban_configure":
 	default:
 		return fmt.Errorf("action non autorisée : %s", action)
 	}
@@ -115,7 +117,7 @@ func (u *UpdaterClient) Run(ctx context.Context, action string, onLine func(stri
 		}
 	}()
 
-	raw, _ := json.Marshal(updaterReq{Action: action})
+	raw, _ := json.Marshal(updaterReq{Action: action, Params: params})
 	if _, err := conn.Write(append(raw, '\n')); err != nil {
 		return err
 	}

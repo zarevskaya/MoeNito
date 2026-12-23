@@ -26,10 +26,11 @@ const (
 )
 
 const (
-	ActionOSCheck      = "os_check"
-	ActionOSUpgrade    = "os_upgrade"
-	ActionOSReboot     = "os_reboot"
-	ActionOSAutoremove = "os_autoremove"
+	ActionOSCheck           = "os_check"
+	ActionOSUpgrade         = "os_upgrade"
+	ActionOSReboot          = "os_reboot"
+	ActionOSAutoremove      = "os_autoremove"
+	ActionFail2banConfigure = "fail2ban_configure"
 )
 
 // Envelope est le format générique versionné échangé sur WSS entre Agent et Hub.
@@ -75,10 +76,22 @@ type ErrorPayload struct {
 	Message string `json:"message"`
 }
 
-// CommandPayload est envoyé par le Hub vers un Agent pour exécuter une action OS en liste blanche.
+// Fail2banConfigParams définit les paramètres validés pour configurer Fail2ban via moenito-updater.
+type Fail2banConfigParams struct {
+	Enabled   bool     `json:"enabled"`
+	SSHPort   int      `json:"ssh_port,omitempty"`
+	MaxRetry  int      `json:"maxretry,omitempty"`
+	FindTime  int      `json:"findtime,omitempty"`
+	BanTime   int      `json:"bantime,omitempty"`
+	IgnoreLAN bool     `json:"ignore_lan"`
+	IgnoreIPs []string `json:"ignore_ips,omitempty"`
+}
+
+// CommandPayload est envoyé par le Hub vers un Agent pour exécuter une action OS/sécurité en liste blanche.
 type CommandPayload struct {
-	JobID  string `json:"job_id"`
-	Action string `json:"action"` // os_check | os_upgrade | os_reboot
+	JobID  string          `json:"job_id"`
+	Action string          `json:"action"` // os_check | os_upgrade | os_reboot | os_autoremove | fail2ban_configure
+	Params json.RawMessage `json:"params,omitempty"`
 }
 
 // CommandLogPayload transporte une ligne de log en streaming temps réel depuis l'Agent.
@@ -87,13 +100,14 @@ type CommandLogPayload struct {
 	Line  string `json:"line"`
 }
 
-// CommandResultPayload annonce la fin d'une commande et remonte l'état OS rafraîchi.
+// CommandResultPayload annonce la fin d'une commande et remonte l'état OS/sécurité rafraîchi.
 type CommandResultPayload struct {
 	JobID      string          `json:"job_id"`
 	Status     string          `json:"status"` // ok | error
 	Error      string          `json:"error,omitempty"`
 	DurationMs int64           `json:"duration_ms"`
 	OSUpdates  json.RawMessage `json:"os_updates,omitempty"`
+	Security   json.RawMessage `json:"security,omitempty"`
 }
 
 // EncodeEnvelope sérialise une enveloppe versionnée v1.
