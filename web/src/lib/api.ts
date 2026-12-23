@@ -183,6 +183,7 @@ export const api = {
 
   getSettings: () => req<{ settings: Record<string, unknown>; channels: NotificationChannel[]; retention: { raw_hours: number; '5m_days': number; '1h_days': number } }>('GET', '/api/v1/settings'),
   updateSettings: (patch: Record<string, unknown>) => req('PUT', '/api/v1/settings', patch),
-  saveChannel: (ch: Partial<NotificationChannel>) => req<NotificationChannel>('POST', '/api/v1/notifications/channels', ch),
+  saveChannel: (ch: Partial<NotificationChannel> & { secret?: string }) => req<NotificationChannel>('POST', '/api/v1/notifications/channels', ch),
+  testChannel: (id: string) => req<{ ok: boolean }>('POST', `/api/v1/notifications/channels/${encodeURIComponent(id)}/test`),
   deleteChannel: (id: string) => req('DELETE', `/api/v1/notifications/channels/${encodeURIComponent(id)}`),
 };

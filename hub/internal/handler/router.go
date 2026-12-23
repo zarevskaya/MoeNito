@@ -84,6 +84,7 @@ func NewRouter(d RouterDeps) http.Handler {
 			priv.Get("/settings", d.SettingsH.Get)
 			priv.Put("/settings", d.SettingsH.Update)
 			priv.Post("/notifications/channels", d.SettingsH.SaveChannel)
+			priv.Post("/notifications/channels/{id}/test", d.SettingsH.TestChannel)
 			priv.Delete("/notifications/channels/{id}", d.SettingsH.DeleteChannel)
 		})
 	})

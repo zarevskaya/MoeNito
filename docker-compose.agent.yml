@@ -2,7 +2,7 @@ name: moenito-agent
 
 services:
   agent:
-    image: ghcr.io/zarevskaya/moenito-agent:${MOENITO_VERSION:-0.3.4}
+    image: ghcr.io/zarevskaya/moenito-agent:${MOENITO_VERSION:-0.4.0}
     # Pour construire localement : décommentez les lignes suivantes
     # build:
     #   context: .

@@ -13,16 +13,19 @@ import (
 	"moenito/hub/internal/domain"
 	"moenito/hub/internal/hubstate"
 	"moenito/hub/internal/repository"
+	"moenito/hub/internal/service/notifiers"
 )
 
 type SettingsHandler struct {
-	repo  *repository.SettingsRepo
-	state *hubstate.Registry
-	cfg   *config.Config
+	repo       *repository.SettingsRepo
+	state      *hubstate.Registry
+	cfg        *config.Config
+	cipher     *notifiers.SecretCipher
+	dispatcher *notifiers.ChannelDispatcher
 }
 
-func NewSettingsHandler(repo *repository.SettingsRepo, state *hubstate.Registry, cfg *config.Config) *SettingsHandler {
-	return &SettingsHandler{repo: repo, state: state, cfg: cfg}
+func NewSettingsHandler(repo *repository.SettingsRepo, state *hubstate.Registry, cfg *config.Config, cipher *notifiers.SecretCipher, dispatcher *notifiers.ChannelDispatcher) *SettingsHandler {
+	return &SettingsHandler{repo: repo, state: state, cfg: cfg, cipher: cipher, dispatcher: dispatcher}
 }
 
 func (h *SettingsHandler) Get(w http.ResponseWriter, r *http.Request) {
@@ -74,6 +77,7 @@ func (h *SettingsHandler) SaveChannel(w http.ResponseWriter, r *http.Request) {
 		Name    string   `json:"name"`
 		Enabled bool     `json:"enabled"`
 		Config  string   `json:"config_json"`
+		Secret  string   `json:"secret"`
 		Events  []string `json:"events"`
 	}
 	if err := decodeJSON(r, &body, 16<<10); err != nil {
@@ -91,8 +95,15 @@ func (h *SettingsHandler) SaveChannel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "Nom du canal invalide")
 		return
 	}
-	id := body.ID
-	if id == "" {
+	id := strings.TrimSpace(body.ID)
+	var existingSecretEnc string
+	var createdAt int64
+	if id != "" {
+		if prev, err := h.repo.GetChannelWithSecret(r.Context(), id); err == nil && prev != nil {
+			existingSecretEnc = prev.SecretEnc
+			createdAt = prev.Channel.CreatedAt
+		}
+	} else {
 		b := make([]byte, 8)
 		_, _ = rand.Read(b)
 		id = hex.EncodeToString(b)
@@ -101,24 +112,56 @@ func (h *SettingsHandler) SaveChannel(w http.ResponseWriter, r *http.Request) {
 		body.Config = "{}"
 	}
 	if len(body.Events) == 0 {
-		body.Events = []string{"firing", "resolved", "offline"}
+		body.Events = []string{"alert.triggered", "alert.resolved", "agent.offline"}
 	}
+
+	secretEnc := existingSecretEnc
+	if strings.TrimSpace(body.Secret) != "" && h.cipher != nil {
+		enc, err := h.cipher.Encrypt(id, strings.TrimSpace(body.Secret))
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "Chiffrement du jeton impossible")
+			return
+		}
+		secretEnc = enc
+	}
+	if body.Kind == "gotify" && secretEnc == "" {
+		writeErr(w, http.StatusBadRequest, "Le jeton d'application Gotify est requis")
+		return
+	}
+
 	now := time.Now().Unix()
+	if createdAt == 0 {
+		createdAt = now
+	}
 	ch := domain.NotificationChannel{
 		ID:        id,
 		Kind:      body.Kind,
 		Name:      name,
 		Enabled:   body.Enabled,
 		Config:    body.Config,
+		HasSecret: secretEnc != "",
 		Events:    body.Events,
-		CreatedAt: now,
+		CreatedAt: createdAt,
 		UpdatedAt: now,
 	}
-	if err := h.repo.SaveChannel(r.Context(), ch, ""); err != nil {
+	if err := h.repo.SaveChannel(r.Context(), ch, secretEnc); err != nil {
 		writeErr(w, http.StatusInternalServerError, "Enregistrement impossible")
 		return
 	}
 	writeJSON(w, http.StatusOK, ch)
+}
+
+func (h *SettingsHandler) TestChannel(w http.ResponseWriter, r *http.Request) {
+	if h.dispatcher == nil {
+		writeErr(w, http.StatusInternalServerError, "Dispatcher de notifications indisponible")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	if err := h.dispatcher.TestChannel(r.Context(), id); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (h *SettingsHandler) DeleteChannel(w http.ResponseWriter, r *http.Request) {

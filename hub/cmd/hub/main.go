@@ -52,7 +52,10 @@ func main() {
 	// Live state & Event Bus
 	state := hubstate.NewRegistry()
 	bus := service.NewEventBus(logger)
+	notifCipher := notifiers.NewSecretCipher(cfg.SecretKey)
+	chanDispatcher := notifiers.NewChannelDispatcher(settingsRepo, notifCipher, logger)
 	bus.Register(notifiers.NewLogNotifier(logger))
+	bus.Register(chanDispatcher)
 
 	// Services
 	authSvc := service.NewAuthService(userRepo, sessionRepo, cfg.SessionTTL)
@@ -74,7 +77,7 @@ func main() {
 		AgentH:    handler.NewAgentHandler(agentSvc, metricsRepo, cfg, version),
 		AlertH:    handler.NewAlertHandler(alertSvc),
 		OSUpdateH: handler.NewOSUpdateHandler(osUpdateSvc),
-		SettingsH: handler.NewSettingsHandler(settingsRepo, state, cfg),
+		SettingsH: handler.NewSettingsHandler(settingsRepo, state, cfg, notifCipher, chanDispatcher),
 		WSAgentH:  handler.NewWSAgentHandler(ingestSvc, osUpdateSvc, state, cfg, logger),
 		WebFS:     webFS,
 	})

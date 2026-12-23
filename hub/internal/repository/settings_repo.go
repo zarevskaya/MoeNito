@@ -66,6 +66,55 @@ func (r *SettingsRepo) ListChannels(ctx context.Context) ([]domain.NotificationC
 	return out, rows.Err()
 }
 
+type ChannelWithSecret struct {
+	Channel   domain.NotificationChannel
+	SecretEnc string
+}
+
+func (r *SettingsRepo) ListChannelsWithSecrets(ctx context.Context) ([]ChannelWithSecret, error) {
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT id, kind, name, enabled, config_json, secret_enc, events_json, created_at, updated_at FROM notification_channels ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ChannelWithSecret{}
+	for rows.Next() {
+		var c domain.NotificationChannel
+		var en int
+		var sec, evRaw string
+		if err := rows.Scan(&c.ID, &c.Kind, &c.Name, &en, &c.Config, &sec, &evRaw, &c.CreatedAt, &c.UpdatedAt); err != nil {
+			return nil, err
+		}
+		c.Enabled = en == 1
+		c.HasSecret = sec != ""
+		_ = json.Unmarshal([]byte(evRaw), &c.Events)
+		if c.Events == nil {
+			c.Events = []string{}
+		}
+		out = append(out, ChannelWithSecret{Channel: c, SecretEnc: sec})
+	}
+	return out, rows.Err()
+}
+
+func (r *SettingsRepo) GetChannelWithSecret(ctx context.Context, id string) (*ChannelWithSecret, error) {
+	row := r.db.QueryRowContext(ctx,
+		`SELECT id, kind, name, enabled, config_json, secret_enc, events_json, created_at, updated_at FROM notification_channels WHERE id=?`, id)
+	var c domain.NotificationChannel
+	var en int
+	var sec, evRaw string
+	if err := row.Scan(&c.ID, &c.Kind, &c.Name, &en, &c.Config, &sec, &evRaw, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		return nil, err
+	}
+	c.Enabled = en == 1
+	c.HasSecret = sec != ""
+	_ = json.Unmarshal([]byte(evRaw), &c.Events)
+	if c.Events == nil {
+		c.Events = []string{}
+	}
+	return &ChannelWithSecret{Channel: c, SecretEnc: sec}, nil
+}
+
 func (r *SettingsRepo) SaveChannel(ctx context.Context, c domain.NotificationChannel, secretEnc string) error {
 	en := 0
 	if c.Enabled {
