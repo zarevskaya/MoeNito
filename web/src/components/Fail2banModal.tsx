@@ -12,11 +12,13 @@ function guessSSHPort(agent: Agent): number {
 export function Fail2banModal({
   agent,
   busy,
+  error,
   onClose,
   onSubmit,
 }: {
   agent: Agent;
   busy: boolean;
+  error?: string;
   onClose: () => void;
   onSubmit: (params: Fail2banConfigParams) => void;
 }) {
@@ -244,6 +246,12 @@ export function Fail2banModal({
                 onChange={(e) => setExtraIPs(e.target.value)}
               />
             </div>
+
+            {error && (
+              <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-500">
+                {error}
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
               <div>

@@ -274,10 +274,11 @@ export function App() {
         },
       }));
       setModalJobAgentId(ag.id);
-      return true;
+      return { ok: true };
     } catch (err) {
-      setOSError(`${ag.name} : ${err instanceof Error ? err.message : 'erreur'}`);
-      return false;
+      const msg = err instanceof Error ? err.message : 'erreur';
+      setOSError(`${ag.name} : ${msg}`);
+      return { ok: false, error: msg };
     }
   }, []);
 

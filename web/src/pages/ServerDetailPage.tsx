@@ -54,7 +54,7 @@ export function ServerDetailPage({
   securityConfig: SecurityModulesConfig;
   onBack: () => void;
   onOpenUpdates?: () => void;
-  onConfigureFail2ban?: (agent: Agent, params: Fail2banConfigParams) => Promise<boolean>;
+  onConfigureFail2ban?: (agent: Agent, params: Fail2banConfigParams) => Promise<{ ok: boolean; error?: string }>;
 }) {
   const [range, setRange] = useState('1h');
   const [points, setPoints] = useState<MetricPoint[]>([]);
@@ -66,6 +66,7 @@ export function ServerDetailPage({
   const [showFwRules, setShowFwRules] = useState(false);
   const [f2bModalOpen, setF2bModalOpen] = useState(false);
   const [f2bBusy, setF2bBusy] = useState(false);
+  const [f2bError, setF2bError] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -558,12 +559,21 @@ export function ServerDetailPage({
         <Fail2banModal
           agent={agent}
           busy={f2bBusy}
-          onClose={() => setF2bModalOpen(false)}
+          error={f2bError}
+          onClose={() => {
+            setF2bError('');
+            setF2bModalOpen(false);
+          }}
           onSubmit={async (params) => {
+            setF2bError('');
             setF2bBusy(true);
-            const ok = await onConfigureFail2ban(agent, params);
+            const res = await onConfigureFail2ban(agent, params);
             setF2bBusy(false);
-            if (ok) setF2bModalOpen(false);
+            if (res.ok) {
+              setF2bModalOpen(false);
+            } else {
+              setF2bError(res.error || 'Échec de la configuration Fail2ban');
+            }
           }}
         />
       )}
