@@ -36,10 +36,7 @@ export function AppShell({
         <div className="flex items-center gap-2.5 px-5 py-5">
           <img src="/icon.svg" alt="MoeNito" className="h-8 w-8 rounded-lg" />
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="font-bold tracking-tight text-base">MoeNito</span>
-              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-500">v{version}</span>
-            </div>
+            <div className="font-bold tracking-tight text-base truncate">MoeNito</div>
             <p className="text-[11px] text-zinc-500 truncate">Monitoring serveur</p>
           </div>
         </div>
@@ -71,24 +68,27 @@ export function AppShell({
           })}
         </nav>
 
-        <div className="p-3 border-t border-zinc-200/80 dark:border-zinc-800/80 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/80"
-          >
-            {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            {dark ? 'Clair' : 'Sombre'}
-          </button>
-          <button
-            type="button"
-            onClick={onLogout}
-            title="Se déconnecter"
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-zinc-600 dark:text-zinc-400 hover:text-red-500 hover:bg-red-500/10"
-          >
-            <LogOut className="h-4 w-4" />
-            Sortir
-          </button>
+        <div className="p-3 border-t border-zinc-200/80 dark:border-zinc-800/80 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/80"
+            >
+              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              {dark ? 'Clair' : 'Sombre'}
+            </button>
+            <button
+              type="button"
+              onClick={onLogout}
+              title="Se déconnecter"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-zinc-600 dark:text-zinc-400 hover:text-red-500 hover:bg-red-500/10"
+            >
+              <LogOut className="h-4 w-4" />
+              Sortir
+            </button>
+          </div>
+          <div className="text-center font-mono text-[10px] text-zinc-400 dark:text-zinc-600">v{version}</div>
         </div>
       </aside>
 
