@@ -31,7 +31,7 @@ import {
   type OSUpdateJob,
   type SecurityModulesConfig,
 } from '../lib/api';
-import { fmtAgo, fmtBytes, fmtPct, fmtUptime } from '../lib/format';
+import { fmtAgo, fmtBytes, fmtPct, fmtTemp, fmtUptime } from '../lib/format';
 import { MetricCharts } from '../components/charts/MetricCharts';
 import { Fail2banModal } from '../components/Fail2banModal';
 import { Badge, Button, Card, ProgressBar } from '../components/ui/Primitives';
@@ -605,7 +605,7 @@ export function ServerDetailPage({
                     </h3>
                     {ins.max_temp_c ? (
                       <Badge tone={ins.max_temp_c >= 80 ? 'err' : ins.max_temp_c >= 65 ? 'warn' : 'ok'}>
-                        Max : {ins.max_temp_c.toFixed(1)} °C
+                        Max : {fmtTemp(ins.max_temp_c, 1)}
                       </Badge>
                     ) : null}
                   </div>
@@ -629,7 +629,7 @@ export function ServerDetailPage({
                                   : 'text-emerald-500'
                             }`}
                           >
-                            {t.temp_c.toFixed(1)}°C
+                            {fmtTemp(t.temp_c, 1)}
                           </span>
                         </div>
                       ))}

@@ -30,7 +30,7 @@ import {
 } from 'lucide-react';
 import type { Agent, SecurityModulesConfig } from '../lib/api';
 import type { ActiveOSJobState } from '../components/OSJobModal';
-import { fmtBps, fmtBytes, fmtPct, fmtUptime } from '../lib/format';
+import { fmtBps, fmtBytes, fmtPct, fmtTemp, fmtUptime } from '../lib/format';
 import { Badge, Button, Card, Input, ProgressBar } from '../components/ui/Primitives';
 
 type SortKey = 'name' | 'cpu' | 'mem' | 'disk' | 'net' | 'temp' | 'uptime';
@@ -751,7 +751,7 @@ export function DashboardPage({
                                     }`}
                                   >
                                     <Thermometer className="h-3 w-3" />
-                                    {maxTemp.toFixed(0)}°C
+                                    {fmtTemp(maxTemp, 0)}
                                   </span>
                                 ) : (
                                   <span className="text-zinc-400">—</span>
@@ -847,7 +847,7 @@ export function DashboardPage({
                             <div className="flex items-center gap-2 ml-auto">
                               {showTempCol && maxTemp ? (
                                 <span className={`inline-flex items-center gap-0.5 font-mono ${maxTemp >= 80 ? 'text-red-500' : maxTemp >= 65 ? 'text-amber-500' : ''}`}>
-                                  <Thermometer className="h-3 w-3" /> {maxTemp.toFixed(0)}°C
+                                  <Thermometer className="h-3 w-3" /> {fmtTemp(maxTemp, 0)}
                                 </span>
                               ) : null}
                               {columns.uptime && <span>Up {fmtUptime(m.uptime_sec)}</span>}

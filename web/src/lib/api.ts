@@ -156,6 +156,19 @@ export interface InsightsInfo {
   checked_at: number;
 }
 
+export type UIThemeMode = 'dark' | 'light' | 'system';
+export type UIAccentColor = 'violet' | 'blue' | 'emerald' | 'amber' | 'rose' | 'mono';
+export type UIDensity = 'comfort' | 'compact';
+
+export interface UIPreferences {
+  instance_name: string;
+  ui_theme: UIThemeMode;
+  ui_accent: UIAccentColor;
+  ui_density: UIDensity;
+  ui_net_unit: 'bytes' | 'bits';
+  ui_temp_unit: 'c' | 'f';
+}
+
 export interface SecurityModulesConfig {
   security_enabled: boolean;
   security_fail2ban: boolean;

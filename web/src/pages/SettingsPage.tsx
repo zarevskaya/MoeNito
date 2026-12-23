@@ -11,8 +11,10 @@ import {
   Flame,
   KeyRound,
   Lock,
+  Monitor,
   Moon,
   Network,
+  Palette,
   Pause,
   Pencil,
   Play,
@@ -28,7 +30,15 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { api, type NotificationChannel, type SecurityModulesConfig } from '../lib/api';
+import {
+  api,
+  type NotificationChannel,
+  type SecurityModulesConfig,
+  type UIAccentColor,
+  type UIDensity,
+  type UIPreferences,
+  type UIThemeMode,
+} from '../lib/api';
 import { Badge, Button, Card, Input, Select } from '../components/ui/Primitives';
 
 type SettingsTab = 'general' | 'notifications' | 'account' | 'system';
@@ -92,15 +102,24 @@ function ToggleSwitch({
   );
 }
 
+const ACCENT_PALETTES: { key: UIAccentColor; label: string; swatch: string }[] = [
+  { key: 'violet', label: 'Violet', swatch: '#7c3aed' },
+  { key: 'blue', label: 'Bleu', swatch: '#2563eb' },
+  { key: 'emerald', label: 'Émeraude', swatch: '#059669' },
+  { key: 'amber', label: 'Ambre', swatch: '#d97706' },
+  { key: 'rose', label: 'Corail', swatch: '#e11d48' },
+  { key: 'mono', label: 'Monochrome', swatch: '#52525b' },
+];
+
 export function SettingsPage({
-  dark,
-  onToggleTheme,
+  uiPrefs,
+  onUIPrefsChange,
   securityConfig,
   onSecurityConfigChange,
   version,
 }: {
-  dark: boolean;
-  onToggleTheme: () => void;
+  uiPrefs: UIPreferences;
+  onUIPrefsChange: (next: UIPreferences) => void;
   securityConfig: SecurityModulesConfig;
   onSecurityConfigChange: (next: SecurityModulesConfig) => void;
   version: string;
@@ -110,6 +129,25 @@ export function SettingsPage({
   const [channels, setChannels] = useState<NotificationChannel[]>([]);
   const [savingSec, setSavingSec] = useState(false);
   const [secSavedMsg, setSecSavedMsg] = useState('');
+  const [uiSavedMsg, setUISavedMsg] = useState('');
+  const [instanceNameDraft, setInstanceNameDraft] = useState(uiPrefs.instance_name);
+
+  useEffect(() => {
+    setInstanceNameDraft(uiPrefs.instance_name);
+  }, [uiPrefs.instance_name]);
+
+  const updateUIPref = async <K extends keyof UIPreferences>(key: K, value: UIPreferences[K]) => {
+    const next: UIPreferences = { ...uiPrefs, [key]: value };
+    onUIPrefsChange(next);
+    setUISavedMsg('');
+    try {
+      await api.updateSettings({ [key]: value });
+      setUISavedMsg('Enregistré');
+      setTimeout(() => setUISavedMsg(''), 1800);
+    } catch {
+      // keep local preference even if offline
+    }
+  };
 
   // Compte & 2FA
   const [curPwd, setCurPwd] = useState('');
@@ -431,19 +469,182 @@ export function SettingsPage({
       {/* ONGLET 1 : GÉNÉRAL & MODULES */}
       {tab === 'general' && (
         <div className="space-y-5">
-          <Card className="p-5 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="h-9 w-9 rounded-xl bg-violet-500/10 text-violet-500 flex items-center justify-center shrink-0">
-                {dark ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-              </div>
-              <div>
-                <h2 className="text-sm font-semibold">Thème de l’interface</h2>
-                <p className="text-xs text-zinc-500 mt-0.5">
-                  Actuellement en mode {dark ? 'sombre' : 'clair'}. Basculable à tout moment.
-                </p>
+          {/* Personnalisation de l'interface */}
+          <Card className="p-5 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <div className="h-9 w-9 rounded-xl bg-violet-500/10 text-violet-500 flex items-center justify-center shrink-0">
+                  <Palette className="h-4 w-4" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-semibold">Personnalisation de l’interface</h2>
+                    {uiSavedMsg && (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-emerald-500">
+                        <CheckCircle2 className="h-3 w-3" /> {uiSavedMsg}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Adaptez le thème, la couleur d’accent, la densité et les unités à votre goût.
+                  </p>
+                </div>
               </div>
             </div>
-            <Button onClick={onToggleTheme}>{dark ? 'Passer en mode clair' : 'Passer en mode sombre'}</Button>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1 border-t border-zinc-200/70 dark:border-zinc-800">
+              {/* Thème */}
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-zinc-500">Thème</label>
+                <div className="inline-flex w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-1 text-xs">
+                  {(
+                    [
+                      { k: 'dark', label: 'Sombre', icon: Moon },
+                      { k: 'light', label: 'Clair', icon: Sun },
+                      { k: 'system', label: 'Auto', icon: Monitor },
+                    ] as { k: UIThemeMode; label: string; icon: React.ComponentType<{ className?: string }> }[]
+                  ).map((opt) => {
+                    const Icon = opt.icon;
+                    const active = uiPrefs.ui_theme === opt.k;
+                    return (
+                      <button
+                        key={opt.k}
+                        type="button"
+                        onClick={() => void updateUIPref('ui_theme', opt.k)}
+                        className={`flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg font-medium transition ${
+                          active
+                            ? 'bg-violet-600 text-white shadow-sm'
+                            : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Densité */}
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-zinc-500">Densité d’affichage</label>
+                <div className="inline-flex w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-1 text-xs">
+                  {(
+                    [
+                      { k: 'comfort', label: 'Confort (aéré)' },
+                      { k: 'compact', label: 'Compact (dense)' },
+                    ] as { k: UIDensity; label: string }[]
+                  ).map((opt) => {
+                    const active = uiPrefs.ui_density === opt.k;
+                    return (
+                      <button
+                        key={opt.k}
+                        type="button"
+                        onClick={() => void updateUIPref('ui_density', opt.k)}
+                        className={`flex-1 py-1.5 rounded-lg font-medium transition ${
+                          active
+                            ? 'bg-violet-600 text-white shadow-sm'
+                            : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Couleur d'accent */}
+              <div className="md:col-span-2 space-y-2">
+                <label className="block text-xs font-medium text-zinc-500">Couleur d’accent</label>
+                <div className="flex flex-wrap gap-2">
+                  {ACCENT_PALETTES.map((p) => {
+                    const active = uiPrefs.ui_accent === p.key;
+                    return (
+                      <button
+                        key={p.key}
+                        type="button"
+                        onClick={() => void updateUIPref('ui_accent', p.key)}
+                        className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                          active
+                            ? 'border-violet-500 bg-violet-500/10 text-zinc-900 dark:text-zinc-100'
+                            : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:border-zinc-300 dark:hover:border-zinc-700'
+                        }`}
+                      >
+                        <span
+                          className="h-3.5 w-3.5 rounded-full flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: p.swatch }}
+                        >
+                          {active && <Check className="h-2.5 w-2.5 text-white" />}
+                        </span>
+                        {p.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Nom de l'instance */}
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-zinc-500">Nom de l’instance</label>
+                <div className="flex gap-2">
+                  <Input
+                    value={instanceNameDraft}
+                    onChange={(e) => setInstanceNameDraft(e.target.value)}
+                    placeholder="MoeNito"
+                    maxLength={32}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="default"
+                    disabled={instanceNameDraft.trim() === uiPrefs.instance_name}
+                    onClick={() => void updateUIPref('instance_name', instanceNameDraft.trim() || 'MoeNito')}
+                  >
+                    OK
+                  </Button>
+                </div>
+              </div>
+
+              {/* Unités */}
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-zinc-500">Unités (Réseau & Température)</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="inline-flex rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-1 text-xs">
+                    {(['bytes', 'bits'] as const).map((u) => (
+                      <button
+                        key={u}
+                        type="button"
+                        onClick={() => void updateUIPref('ui_net_unit', u)}
+                        className={`flex-1 py-1 rounded-lg font-medium transition ${
+                          uiPrefs.ui_net_unit === u
+                            ? 'bg-violet-600 text-white'
+                            : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                        }`}
+                      >
+                        {u === 'bytes' ? 'Mo/s' : 'Mbit/s'}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="inline-flex rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 p-1 text-xs">
+                    {(['c', 'f'] as const).map((u) => (
+                      <button
+                        key={u}
+                        type="button"
+                        onClick={() => void updateUIPref('ui_temp_unit', u)}
+                        className={`flex-1 py-1 rounded-lg font-medium transition ${
+                          uiPrefs.ui_temp_unit === u
+                            ? 'bg-violet-600 text-white'
+                            : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                        }`}
+                      >
+                        {u === 'c' ? '°C' : '°F'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
           </Card>
 
           <Card className="p-5 space-y-5">

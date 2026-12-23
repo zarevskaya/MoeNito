@@ -11,3 +11,85 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+/* --- Personnalisation de la couleur d'accent --- */
+html[data-accent="blue"] {
+  --accent-500: #3b82f6;
+  --accent-600: #2563eb;
+  --accent-rgb: 59 130 246;
+}
+html[data-accent="emerald"] {
+  --accent-500: #10b981;
+  --accent-600: #059669;
+  --accent-rgb: 16 185 129;
+}
+html[data-accent="amber"] {
+  --accent-500: #f59e0b;
+  --accent-600: #d97706;
+  --accent-rgb: 245 158 11;
+}
+html[data-accent="rose"] {
+  --accent-500: #f43f5e;
+  --accent-600: #e11d48;
+  --accent-rgb: 244 63 94;
+}
+html[data-accent="mono"] {
+  --accent-500: #71717a;
+  --accent-600: #3f3f46;
+  --accent-rgb: 113 113 122;
+}
+html.dark[data-accent="mono"] {
+  --accent-500: #d4d4d8;
+  --accent-600: #52525b;
+  --accent-rgb: 161 161 170;
+}
+
+html[data-accent]:not([data-accent="violet"]) .bg-violet-600 {
+  background-color: var(--accent-600) !important;
+}
+html[data-accent]:not([data-accent="violet"]) .bg-violet-500 {
+  background-color: var(--accent-500) !important;
+}
+html[data-accent]:not([data-accent="violet"]) .hover\:bg-violet-500:hover {
+  background-color: var(--accent-500) !important;
+}
+html[data-accent]:not([data-accent="violet"]) .bg-violet-500\/10 {
+  background-color: rgb(var(--accent-rgb) / 0.1) !important;
+}
+html[data-accent]:not([data-accent="violet"]) .bg-violet-500\/15 {
+  background-color: rgb(var(--accent-rgb) / 0.15) !important;
+}
+html[data-accent]:not([data-accent="violet"]) .bg-violet-500\/20 {
+  background-color: rgb(var(--accent-rgb) / 0.2) !important;
+}
+html[data-accent]:not([data-accent="violet"]) .text-violet-500,
+html[data-accent]:not([data-accent="violet"]) .text-violet-600,
+html[data-accent]:not([data-accent="violet"]) .dark\:text-violet-300,
+html[data-accent]:not([data-accent="violet"]) .dark\:text-violet-400 {
+  color: var(--accent-500) !important;
+}
+html[data-accent]:not([data-accent="violet"]) .border-violet-500 {
+  border-color: var(--accent-500) !important;
+}
+html[data-accent]:not([data-accent="violet"]) .border-violet-500\/30 {
+  border-color: rgb(var(--accent-rgb) / 0.3) !important;
+}
+html[data-accent]:not([data-accent="violet"]) .border-violet-500\/40 {
+  border-color: rgb(var(--accent-rgb) / 0.4) !important;
+}
+html[data-accent]:not([data-accent="violet"]) .border-violet-500\/50 {
+  border-color: rgb(var(--accent-rgb) / 0.5) !important;
+}
+html[data-accent]:not([data-accent="violet"]) .accent-violet-600 {
+  accent-color: var(--accent-600) !important;
+}
+
+/* --- Densité compacte --- */
+html[data-density="compact"] table tbody td {
+  padding-top: 0.45rem !important;
+  padding-bottom: 0.45rem !important;
+}
+html[data-density="compact"] main > div {
+  padding-top: 1rem !important;
+  padding-bottom: 1rem !important;
+}

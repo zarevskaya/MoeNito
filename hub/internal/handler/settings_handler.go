@@ -72,6 +72,11 @@ func (h *SettingsHandler) Update(w http.ResponseWriter, r *http.Request) {
 	allowed := map[string]bool{
 		"theme":              true,
 		"instance_name":      true,
+		"ui_theme":           true,
+		"ui_accent":          true,
+		"ui_density":         true,
+		"ui_net_unit":        true,
+		"ui_temp_unit":       true,
 		"security_enabled":   true,
 		"security_fail2ban":  true,
 		"security_firewall":  true,

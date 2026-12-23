@@ -5,7 +5,12 @@ import {
   type AuthStatus,
   type Fail2banConfigParams,
   type SecurityModulesConfig,
+  type UIAccentColor,
+  type UIDensity,
+  type UIPreferences,
+  type UIThemeMode,
 } from './lib/api';
+import { setFormatPrefs } from './lib/format';
 import { useLiveStream, type LiveMetricsEvent, type OSJobLogEvent, type OSJobResultEvent } from './lib/sse';
 import { AppShell, type NavKey } from './components/layout/AppShell';
 import { OSJobModal, RebootConfirmModal, type ActiveOSJobState } from './components/OSJobModal';
@@ -40,14 +45,62 @@ export function App() {
     insights_processes: true,
     insights_services: true,
   });
-  const [dark, setDark] = useState(() => {
-    const saved = localStorage.getItem('moenito.theme');
-    return saved ? saved === 'dark' : true;
+  const [uiPrefs, setUIPrefs] = useState<UIPreferences>(() => {
+    try {
+      const saved = localStorage.getItem('moenito.ui');
+      if (saved) {
+        return {
+          instance_name: 'MoeNito',
+          ui_theme: 'dark',
+          ui_accent: 'violet',
+          ui_density: 'comfort',
+          ui_net_unit: 'bytes',
+          ui_temp_unit: 'c',
+          ...JSON.parse(saved),
+        };
+      }
+    } catch {
+      // ignore
+    }
+    const oldTheme = localStorage.getItem('moenito.theme');
+    return {
+      instance_name: 'MoeNito',
+      ui_theme: oldTheme === 'light' ? 'light' : 'dark',
+      ui_accent: 'violet',
+      ui_density: 'comfort',
+      ui_net_unit: 'bytes',
+      ui_temp_unit: 'c',
+    };
   });
+
+  const [systemDark, setSystemDark] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)').matches : true,
+  );
+
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  const dark = uiPrefs.ui_theme === 'system' ? systemDark : uiPrefs.ui_theme === 'dark';
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
+    document.documentElement.dataset.accent = uiPrefs.ui_accent;
+    document.documentElement.dataset.density = uiPrefs.ui_density;
+    document.title = uiPrefs.instance_name.trim() || 'MoeNito';
+    setFormatPrefs({ netUnit: uiPrefs.ui_net_unit, tempUnit: uiPrefs.ui_temp_unit });
+    localStorage.setItem('moenito.ui', JSON.stringify(uiPrefs));
     localStorage.setItem('moenito.theme', dark ? 'dark' : 'light');
+  }, [dark, uiPrefs]);
+
+  const toggleDarkQuick = useCallback(() => {
+    const nextTheme: UIThemeMode = dark ? 'light' : 'dark';
+    setUIPrefs((prev) => ({ ...prev, ui_theme: nextTheme }));
+    void api.updateSettings({ ui_theme: nextTheme }).catch(() => {});
   }, [dark]);
 
   // Suivi du retour en ligne après un redémarrage
@@ -103,6 +156,17 @@ export function App() {
         insights_processes: asBool('insights_processes'),
         insights_services: asBool('insights_services'),
       });
+      setUIPrefs((prev) => ({
+        instance_name: typeof s.instance_name === 'string' && s.instance_name.trim() ? s.instance_name : prev.instance_name,
+        ui_theme: s.ui_theme === 'dark' || s.ui_theme === 'light' || s.ui_theme === 'system' ? (s.ui_theme as UIThemeMode) : prev.ui_theme,
+        ui_accent:
+          s.ui_accent === 'violet' || s.ui_accent === 'blue' || s.ui_accent === 'emerald' || s.ui_accent === 'amber' || s.ui_accent === 'rose' || s.ui_accent === 'mono'
+            ? (s.ui_accent as UIAccentColor)
+            : prev.ui_accent,
+        ui_density: s.ui_density === 'comfort' || s.ui_density === 'compact' ? (s.ui_density as UIDensity) : prev.ui_density,
+        ui_net_unit: s.ui_net_unit === 'bytes' || s.ui_net_unit === 'bits' ? s.ui_net_unit : prev.ui_net_unit,
+        ui_temp_unit: s.ui_temp_unit === 'c' || s.ui_temp_unit === 'f' ? s.ui_temp_unit : prev.ui_temp_unit,
+      }));
     } catch {
       // ignore
     }
@@ -349,13 +413,14 @@ export function App() {
         setSelectedAgentId(null);
       }}
       dark={dark}
-      onToggleTheme={() => setDark((d) => !d)}
+      onToggleTheme={toggleDarkQuick}
       onLogout={async () => {
         await api.logout();
         setSelectedAgentId(null);
         loadAuth();
       }}
       version={auth.version || '0.1.0'}
+      instanceName={uiPrefs.instance_name}
       firingCount={firingCount}
       updatesCount={updatesCount}
     >
@@ -412,11 +477,11 @@ export function App() {
         <AlertsPage agents={agents} onRefresh={loadFiring} />
       ) : (
         <SettingsPage
-          dark={dark}
-          onToggleTheme={() => setDark((d) => !d)}
+          uiPrefs={uiPrefs}
+          onUIPrefsChange={setUIPrefs}
           securityConfig={securityConfig}
           onSecurityConfigChange={setSecurityConfig}
-          version={auth.version || '0.6.0'}
+          version={auth.version || '0.8.1'}
         />
       )}
 

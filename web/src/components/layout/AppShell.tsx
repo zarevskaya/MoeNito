@@ -18,6 +18,7 @@ export function AppShell({
   onToggleTheme,
   onLogout,
   version,
+  instanceName,
   firingCount,
   updatesCount,
   children,
@@ -28,10 +29,12 @@ export function AppShell({
   onToggleTheme: () => void;
   onLogout: () => void;
   version: string;
+  instanceName: string;
   firingCount: number;
   updatesCount: number;
   children: React.ReactNode;
 }) {
+  const brand = instanceName.trim() || 'MoeNito';
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
       {/* Sidebar Desktop */}
@@ -39,7 +42,7 @@ export function AppShell({
         <div className="flex items-center gap-2.5 px-5 py-5">
           <img src="/icon.svg" alt="MoeNito" className="h-8 w-8 rounded-lg" />
           <div className="min-w-0">
-            <div className="font-bold tracking-tight text-base truncate">MoeNito</div>
+            <div className="font-bold tracking-tight text-base truncate">{brand}</div>
             <p className="text-[11px] text-zinc-500 truncate">Monitoring serveur</p>
           </div>
         </div>
@@ -102,9 +105,9 @@ export function AppShell({
 
       {/* Topbar Mobile */}
       <header className="md:hidden sticky top-0 z-20 flex items-center justify-between px-4 py-3 border-b border-zinc-200/80 dark:border-zinc-800/80 bg-white/85 dark:bg-zinc-950/90 backdrop-blur-md">
-        <div className="flex items-center gap-2">
-          <img src="/icon.svg" alt="MoeNito" className="h-7 w-7 rounded-lg" />
-          <span className="font-bold tracking-tight">MoeNito</span>
+        <div className="flex items-center gap-2 min-w-0">
+          <img src="/icon.svg" alt={brand} className="h-7 w-7 rounded-lg shrink-0" />
+          <span className="font-bold tracking-tight truncate">{brand}</span>
         </div>
         <div className="flex items-center gap-1">
           <button type="button" onClick={onToggleTheme} aria-label="Changer le thème" className="p-2 rounded-lg text-zinc-500 hover:bg-zinc-200/60 dark:hover:bg-zinc-800">

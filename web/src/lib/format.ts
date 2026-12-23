@@ -1,3 +1,11 @@
+let netUnitPref: 'bytes' | 'bits' = 'bytes';
+let tempUnitPref: 'c' | 'f' = 'c';
+
+export function setFormatPrefs(prefs: { netUnit?: 'bytes' | 'bits'; tempUnit?: 'c' | 'f' }) {
+  if (prefs.netUnit) netUnitPref = prefs.netUnit;
+  if (prefs.tempUnit) tempUnitPref = prefs.tempUnit;
+}
+
 export function fmtBytes(n: number | undefined | null): string {
   if (n === undefined || n === null || !Number.isFinite(n)) return '—';
   const units = ['o', 'Ko', 'Mo', 'Go', 'To'];
@@ -11,8 +19,29 @@ export function fmtBytes(n: number | undefined | null): string {
 }
 
 export function fmtBps(n: number | undefined | null): string {
-  if (n === undefined || n === null || !Number.isFinite(n)) return '0 o/s';
+  if (n === undefined || n === null || !Number.isFinite(n)) {
+    return netUnitPref === 'bits' ? '0 bit/s' : '0 o/s';
+  }
+  if (netUnitPref === 'bits') {
+    const units = ['bit/s', 'Kbit/s', 'Mbit/s', 'Gbit/s'];
+    let i = 0;
+    let v = Math.max(0, n) * 8;
+    while (v >= 1000 && i < units.length - 1) {
+      v /= 1000;
+      i++;
+    }
+    return `${v < 10 && i > 0 ? v.toFixed(1).replace('.', ',') : Math.round(v)} ${units[i]}`;
+  }
   return `${fmtBytes(n)}/s`;
+}
+
+export function fmtTemp(c: number | undefined | null, decimals = 0): string {
+  if (c === undefined || c === null || !Number.isFinite(c) || c <= 0) return '—';
+  if (tempUnitPref === 'f') {
+    const f = (c * 9) / 5 + 32;
+    return `${f.toFixed(decimals)}°F`;
+  }
+  return `${c.toFixed(decimals)}°C`;
 }
 
 export function fmtPct(n: number | undefined | null): string {
