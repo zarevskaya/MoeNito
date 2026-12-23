@@ -11,6 +11,7 @@ import (
 type RetentionService struct {
 	metrics      *repository.MetricsRepo
 	sessions     *repository.SessionRepo
+	osJobs       *repository.OSJobRepo
 	alerts       *AlertService
 	retentionRaw time.Duration
 	retention5m  time.Duration
@@ -21,6 +22,7 @@ type RetentionService struct {
 func NewRetentionService(
 	metrics *repository.MetricsRepo,
 	sessions *repository.SessionRepo,
+	osJobs *repository.OSJobRepo,
 	alerts *AlertService,
 	retentionRaw, retention5m, retention1h time.Duration,
 	log *slog.Logger,
@@ -28,6 +30,7 @@ func NewRetentionService(
 	return &RetentionService{
 		metrics:      metrics,
 		sessions:     sessions,
+		osJobs:       osJobs,
 		alerts:       alerts,
 		retentionRaw: retentionRaw,
 		retention5m:  retention5m,
@@ -67,5 +70,8 @@ func (s *RetentionService) RunOnce(ctx context.Context) {
 	}
 	if s.sessions != nil {
 		_ = s.sessions.PurgeExpired(ctx, now)
+	}
+	if s.osJobs != nil {
+		_ = s.osJobs.PurgeOlderThan(ctx, now-30*86400)
 	}
 }

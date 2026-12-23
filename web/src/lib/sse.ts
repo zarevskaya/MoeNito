@@ -33,16 +33,24 @@ export function useLiveStream(
   onStatus?: (ev: { agent_id: string; status: 'online' | 'offline'; ts: number }) => void,
   onOSJobLog?: (ev: OSJobLogEvent) => void,
   onOSJobResult?: (ev: OSJobResultEvent) => void,
+  onReconnect?: () => void,
 ) {
   useEffect(() => {
     if (!enabled) return;
     let es: EventSource | null = null;
     let closed = false;
+    let hadError = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const connect = () => {
       if (closed) return;
       es = new EventSource('/api/v1/stream', { withCredentials: true });
+      es.onopen = () => {
+        if (hadError) {
+          hadError = false;
+          onReconnect?.();
+        }
+      };
       es.addEventListener('metrics', (e: MessageEvent) => {
         try {
           onMetrics(JSON.parse(e.data));
@@ -72,6 +80,7 @@ export function useLiveStream(
         }
       });
       es.onerror = () => {
+        hadError = true;
         es?.close();
         if (!closed) {
           timer = setTimeout(connect, 3000);
@@ -85,5 +94,5 @@ export function useLiveStream(
       if (timer) clearTimeout(timer);
       es?.close();
     };
-  }, [enabled, onMetrics, onStatus, onOSJobLog, onOSJobResult]);
+  }, [enabled, onMetrics, onStatus, onOSJobLog, onOSJobResult, onReconnect]);
 }

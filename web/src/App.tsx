@@ -135,7 +135,12 @@ export function App() {
     }
   }, []);
 
-  useLiveStream(!!auth?.authenticated, onMetrics, onStatus, onOSJobLog, onOSJobResult);
+  const onReconnect = useCallback(() => {
+    void loadAgents();
+    void loadFiring();
+  }, [loadAgents, loadFiring]);
+
+  useLiveStream(!!auth?.authenticated, onMetrics, onStatus, onOSJobLog, onOSJobResult, onReconnect);
 
   // Secours polling 2.5s tant qu'un job OS tourne : garantit la fin même si une frame SSE est manquée
   useEffect(() => {

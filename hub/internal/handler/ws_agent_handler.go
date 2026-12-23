@@ -1,6 +1,9 @@
 package handler
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -16,15 +19,16 @@ import (
 )
 
 type WSAgentHandler struct {
-	ingest *service.IngestService
-	osUpd  *service.OSUpdateService
-	state  *hubstate.Registry
-	cfg    *config.Config
-	log    *slog.Logger
+	ingest  *service.IngestService
+	osUpd   *service.OSUpdateService
+	state   *hubstate.Registry
+	cfg     *config.Config
+	log     *slog.Logger
+	limiter *loginLimiter
 }
 
 func NewWSAgentHandler(ingest *service.IngestService, osUpd *service.OSUpdateService, state *hubstate.Registry, cfg *config.Config, log *slog.Logger) *WSAgentHandler {
-	return &WSAgentHandler{ingest: ingest, osUpd: osUpd, state: state, cfg: cfg, log: log}
+	return &WSAgentHandler{ingest: ingest, osUpd: osUpd, state: state, cfg: cfg, log: log, limiter: newLoginLimiter()}
 }
 
 var wsUpgrader = websocket.Upgrader{
@@ -35,6 +39,11 @@ var wsUpgrader = websocket.Upgrader{
 }
 
 func (h *WSAgentHandler) Handle(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r, h.cfg.TrustProxy)
+	if !h.limiter.allow(ip) {
+		writeErr(w, http.StatusTooManyRequests, "Trop de tentatives d'authentification agent")
+		return
+	}
 	conn, err := wsUpgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
@@ -50,21 +59,28 @@ func (h *WSAgentHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 	var env protocol.Envelope
 	if err := json.Unmarshal(raw, &env); err != nil || protocol.ValidateEnvelope(&env) != nil || env.Type != protocol.TypeHello {
+		h.limiter.fail(ip)
 		h.sendErr(conn, "bad_hello", "Handshake v1 invalide")
 		return
 	}
 	var hello protocol.HelloPayload
 	if err := json.Unmarshal(env.Payload, &hello); err != nil {
+		h.limiter.fail(ip)
 		h.sendErr(conn, "bad_hello", "Payload hello illisible")
 		return
 	}
 
 	ag, err := h.ingest.AuthenticateAgent(r.Context(), &hello)
 	if err != nil || ag == nil {
+		h.limiter.fail(ip)
 		h.sendErr(conn, "unauthorized", "Token d'agent invalide ou révoqué")
 		return
 	}
-	defer h.ingest.MarkOffline(r.Context(), *ag)
+	h.limiter.reset(ip)
+
+	connIDBytes := make([]byte, 8)
+	_, _ = rand.Read(connIDBytes)
+	connID := hex.EncodeToString(connIDBytes)
 
 	var writeMu sync.Mutex
 	sendRaw := func(raw []byte) error {
@@ -84,11 +100,17 @@ func (h *WSAgentHandler) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.state.RegisterSender(ag.ID, sendRaw)
+	h.state.RegisterSender(ag.ID, connID, sendRaw)
 	defer func() {
-		h.state.UnregisterSender(ag.ID)
+		// Ne marque hors ligne que si aucune reconnexion plus récente n'a remplacé cette socket
+		if !h.state.UnregisterSender(ag.ID, connID) {
+			return
+		}
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		h.ingest.MarkOffline(cleanCtx, *ag)
 		if h.osUpd != nil {
-			h.osUpd.OnAgentDisconnected(r.Context(), ag.ID)
+			h.osUpd.OnAgentDisconnected(cleanCtx, ag.ID)
 		}
 	}()
 

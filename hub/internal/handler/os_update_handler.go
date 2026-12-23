@@ -86,7 +86,6 @@ Aucune commande arbitraire ni shell=True.
 """
 import json
 import os
-import re
 import signal
 import socket
 import stat

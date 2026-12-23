@@ -13,7 +13,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -32,13 +36,67 @@ type SecretCipher struct {
 	key []byte
 }
 
-func NewSecretCipher(secretKey string) *SecretCipher {
-	seed := strings.TrimSpace(secretKey)
-	if seed == "" {
-		seed = "moenito-default-notifier-key-set-MOENITO_SECRET_KEY"
+// NewSecretCipher utilise MOENITO_SECRET_KEY si définie, sinon charge/génère une clé aléatoire
+// persistée dans <dataDir>/.secret.key (0600). Aucune clé hardcodée dans le binaire.
+func NewSecretCipher(dataDir, secretKey string) (*SecretCipher, error) {
+	if seed := strings.TrimSpace(secretKey); seed != "" {
+		sum := sha256.Sum256([]byte("moenito-notif-v1:" + seed))
+		return &SecretCipher{key: sum[:]}, nil
 	}
-	sum := sha256.Sum256([]byte("moenito-notif-v1:" + seed))
-	return &SecretCipher{key: sum[:]}
+	if strings.TrimSpace(dataDir) == "" {
+		k := make([]byte, 32)
+		if _, err := rand.Read(k); err != nil {
+			return nil, err
+		}
+		return &SecretCipher{key: k}, nil
+	}
+	keyPath := filepath.Join(dataDir, ".secret.key")
+	if raw, err := os.ReadFile(keyPath); err == nil {
+		if key, decErr := base64.RawStdEncoding.DecodeString(strings.TrimSpace(string(raw))); decErr == nil && len(key) == 32 {
+			return &SecretCipher{key: key}, nil
+		}
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dataDir, 0o750); err != nil {
+		return nil, err
+	}
+	tmp := keyPath + ".tmp"
+	if err := os.WriteFile(tmp, []byte(base64.RawStdEncoding.EncodeToString(key)+"\n"), 0o600); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(tmp, keyPath); err != nil {
+		_ = os.Remove(tmp)
+		return nil, err
+	}
+	return &SecretCipher{key: key}, nil
+}
+
+// ValidateChannelURL valide une URL de notification et bloque les schémas dangereux / IP metadata cloud.
+func ValidateChannelURL(rawURL string) error {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("URL invalide (http:// ou https:// requis)")
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil {
+		if isBlockedIP(ip) {
+			return errors.New("adresse IP interdite pour un canal de notification")
+		}
+	}
+	return nil
+}
+
+func isBlockedIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	if ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+		return true
+	}
+	return false
 }
 
 func (c *SecretCipher) Encrypt(channelID, plaintext string) (string, error) {
@@ -104,11 +162,36 @@ type ChannelDispatcher struct {
 }
 
 func NewChannelDispatcher(repo *repository.SettingsRepo, cipher *SecretCipher, log *slog.Logger) *ChannelDispatcher {
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil || len(ips) == 0 {
+				return nil, errors.New("résolution DNS impossible")
+			}
+			for _, ipAddr := range ips {
+				if isBlockedIP(ipAddr.IP) {
+					return nil, errors.New("connexion refusée vers une adresse IP réservée")
+				}
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+		},
+	}
 	return &ChannelDispatcher{
 		repo:   repo,
 		cipher: cipher,
-		client: &http.Client{Timeout: 8 * time.Second},
-		log:    log,
+		client: &http.Client{
+			Timeout:   8 * time.Second,
+			Transport: tr,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return errors.New("redirections HTTP désactivées pour les notifications")
+			},
+		},
+		log: log,
 	}
 }
 
@@ -173,8 +256,8 @@ func (d *ChannelDispatcher) sendOne(ctx context.Context, ch domain.NotificationC
 
 	switch ch.Kind {
 	case "gotify":
-		if targetURL == "" {
-			return errors.New("URL Gotify manquante")
+		if err := ValidateChannelURL(targetURL); err != nil {
+			return fmt.Errorf("Gotify : %w", err)
 		}
 		if strings.TrimSpace(secret) == "" {
 			return errors.New("jeton d'application Gotify manquant")
@@ -207,8 +290,8 @@ func (d *ChannelDispatcher) sendOne(ctx context.Context, ch domain.NotificationC
 		return d.doReq(req, "Gotify")
 
 	case "ntfy":
-		if targetURL == "" {
-			return errors.New("URL ntfy manquante")
+		if err := ValidateChannelURL(targetURL); err != nil {
+			return fmt.Errorf("ntfy : %w", err)
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, strings.NewReader(ev.Message))
 		if err != nil {
@@ -228,8 +311,8 @@ func (d *ChannelDispatcher) sendOne(ctx context.Context, ch domain.NotificationC
 		return d.doReq(req, "ntfy")
 
 	case "webhook":
-		if targetURL == "" {
-			return errors.New("URL Webhook manquante")
+		if err := ValidateChannelURL(targetURL); err != nil {
+			return fmt.Errorf("Webhook : %w", err)
 		}
 		payload, _ := json.Marshal(ev)
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
@@ -257,12 +340,8 @@ func (d *ChannelDispatcher) doReq(req *http.Request, label string) error {
 		return fmt.Errorf("%s injoignable : %w", label, err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode >= 300 {
-		msg := strings.TrimSpace(string(body))
-		if msg != "" {
-			return fmt.Errorf("%s a répondu HTTP %d (%s)", label, resp.StatusCode, msg)
-		}
 		return fmt.Errorf("%s a répondu HTTP %d", label, resp.StatusCode)
 	}
 	return nil

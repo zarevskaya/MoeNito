@@ -17,13 +17,18 @@ type LiveSnapshot struct {
 	Containers int                        `json:"containers"`
 }
 
+type agentSender struct {
+	connID string
+	send   func([]byte) error
+}
+
 // Registry conserve le dernier état temps réel des agents et diffuse les mises à jour via SSE.
 type Registry struct {
 	mu         sync.RWMutex
 	latest     map[string]*model.SystemMetrics
 	extensions map[string]map[string]json.RawMessage
 	online     map[string]bool
-	senders    map[string]func([]byte) error
+	senders    map[string]agentSender
 	subs       map[chan []byte]struct{}
 }
 
@@ -32,31 +37,38 @@ func NewRegistry() *Registry {
 		latest:     make(map[string]*model.SystemMetrics),
 		extensions: make(map[string]map[string]json.RawMessage),
 		online:     make(map[string]bool),
-		senders:    make(map[string]func([]byte) error),
+		senders:    make(map[string]agentSender),
 		subs:       make(map[chan []byte]struct{}),
 	}
 }
 
-func (r *Registry) RegisterSender(agentID string, fn func([]byte) error) {
+func (r *Registry) RegisterSender(agentID, connID string, fn func([]byte) error) {
 	r.mu.Lock()
-	r.senders[agentID] = fn
+	r.senders[agentID] = agentSender{connID: connID, send: fn}
 	r.mu.Unlock()
 }
 
-func (r *Registry) UnregisterSender(agentID string) {
+// UnregisterSender supprime le sender uniquement s'il appartient encore à cette connexion.
+// Retourne true si cette connexion était bien la connexion active de l'agent.
+func (r *Registry) UnregisterSender(agentID, connID string) bool {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	cur, ok := r.senders[agentID]
+	if !ok || cur.connID != connID {
+		return false
+	}
 	delete(r.senders, agentID)
-	r.mu.Unlock()
+	return true
 }
 
 func (r *Registry) SendToAgent(agentID string, raw []byte) (bool, error) {
 	r.mu.RLock()
-	fn, ok := r.senders[agentID]
+	cur, ok := r.senders[agentID]
 	r.mu.RUnlock()
-	if !ok {
+	if !ok || cur.send == nil {
 		return false, nil
 	}
-	return true, fn(raw)
+	return true, cur.send(raw)
 }
 
 func (r *Registry) SetExtension(agentID, name string, raw json.RawMessage) {

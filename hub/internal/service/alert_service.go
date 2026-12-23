@@ -19,8 +19,10 @@ type AlertService struct {
 	agents *repository.AgentRepo
 	bus    *EventBus
 
-	mu         sync.Mutex
+	mu          sync.Mutex
 	breachSince map[string]int64 // "ruleID:agentID" -> unix ts
+	rulesCache  []domain.AlertRule
+	rulesLoaded bool
 }
 
 func NewAlertService(repo *repository.AlertRepo, agents *repository.AgentRepo, bus *EventBus) *AlertService {
@@ -63,19 +65,51 @@ func (s *AlertService) CreateRule(ctx context.Context, agentID *string, metric, 
 	if err := s.repo.CreateRule(ctx, ru); err != nil {
 		return nil, err
 	}
+	s.invalidateRules()
 	return &ru, nil
 }
 
 func (s *AlertService) ListRules(ctx context.Context) ([]domain.AlertRule, error) {
-	return s.repo.ListRules(ctx)
+	s.mu.Lock()
+	if s.rulesLoaded {
+		cp := append([]domain.AlertRule(nil), s.rulesCache...)
+		s.mu.Unlock()
+		return cp, nil
+	}
+	s.mu.Unlock()
+
+	rules, err := s.repo.ListRules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.rulesCache = append([]domain.AlertRule(nil), rules...)
+	s.rulesLoaded = true
+	s.mu.Unlock()
+	return rules, nil
 }
 
 func (s *AlertService) ToggleRule(ctx context.Context, id string, enabled bool) error {
-	return s.repo.ToggleRule(ctx, id, enabled, time.Now().Unix())
+	if err := s.repo.ToggleRule(ctx, id, enabled, time.Now().Unix()); err != nil {
+		return err
+	}
+	s.invalidateRules()
+	return nil
 }
 
 func (s *AlertService) DeleteRule(ctx context.Context, id string) error {
-	return s.repo.DeleteRule(ctx, id)
+	if err := s.repo.DeleteRule(ctx, id); err != nil {
+		return err
+	}
+	s.invalidateRules()
+	return nil
+}
+
+func (s *AlertService) invalidateRules() {
+	s.mu.Lock()
+	s.rulesLoaded = false
+	s.rulesCache = nil
+	s.mu.Unlock()
 }
 
 func (s *AlertService) ListEvents(ctx context.Context, limit int) ([]domain.AlertEvent, error) {
@@ -84,7 +118,7 @@ func (s *AlertService) ListEvents(ctx context.Context, limit int) ([]domain.Aler
 
 // EvaluateMetrics vérifie toutes les règles actives applicables à cet agent.
 func (s *AlertService) EvaluateMetrics(ctx context.Context, ag domain.Agent, sys model.SystemMetrics, now int64) {
-	rules, err := s.repo.ListRules(ctx)
+	rules, err := s.ListRules(ctx)
 	if err != nil {
 		return
 	}

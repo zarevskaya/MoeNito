@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,18 +15,19 @@ import (
 	"moenito/shared/protocol"
 )
 
+type runningJob struct {
+	id     string
+	action string
+	logs   strings.Builder
+}
+
 type OSUpdateService struct {
 	jobs   *repository.OSJobRepo
 	agents *repository.AgentRepo
 	state  *hubstate.Registry
 
 	mu      sync.Mutex
-	running map[string]runningJob // agentID -> active job
-}
-
-type runningJob struct {
-	id     string
-	action string
+	running map[string]*runningJob // agentID -> active job
 }
 
 func NewOSUpdateService(jobs *repository.OSJobRepo, agents *repository.AgentRepo, state *hubstate.Registry) *OSUpdateService {
@@ -33,7 +35,7 @@ func NewOSUpdateService(jobs *repository.OSJobRepo, agents *repository.AgentRepo
 		jobs:    jobs,
 		agents:  agents,
 		state:   state,
-		running: make(map[string]runningJob),
+		running: make(map[string]*runningJob),
 	}
 }
 
@@ -64,14 +66,14 @@ func (s *OSUpdateService) StartAction(ctx context.Context, agentID, action strin
 	}
 
 	s.mu.Lock()
-	if cur, busy := s.running[agentID]; busy && cur.id != "" {
+	if cur, busy := s.running[agentID]; busy && cur != nil && cur.id != "" {
 		s.mu.Unlock()
 		return nil, errors.New("une opération système est déjà en cours sur ce serveur")
 	}
 	idBytes := make([]byte, 8)
 	_, _ = rand.Read(idBytes)
 	jobID := hex.EncodeToString(idBytes)
-	s.running[agentID] = runningJob{id: jobID, action: action}
+	s.running[agentID] = &runningJob{id: jobID, action: action}
 	s.mu.Unlock()
 
 	job := repository.OSUpdateJob{
@@ -82,7 +84,7 @@ func (s *OSUpdateService) StartAction(ctx context.Context, agentID, action strin
 		StartedAt: time.Now().Unix(),
 	}
 	if err := s.jobs.Create(ctx, job); err != nil {
-		s.clearRunning(agentID, jobID)
+		s.popRunning(agentID, jobID)
 		return nil, err
 	}
 
@@ -91,38 +93,44 @@ func (s *OSUpdateService) StartAction(ctx context.Context, agentID, action strin
 		Action: action,
 	})
 	if err != nil {
-		s.clearRunning(agentID, jobID)
-		_ = s.jobs.Finish(ctx, jobID, "error", err.Error())
+		s.popRunning(agentID, jobID)
+		_ = s.jobs.FinishWithLogs(ctx, jobID, "error", err.Error(), "")
 		return nil, err
 	}
 
 	sent, err := s.state.SendToAgent(agentID, raw)
 	if !sent || err != nil {
-		s.clearRunning(agentID, jobID)
+		s.popRunning(agentID, jobID)
 		msg := "agent non connecté"
 		if err != nil {
 			msg = err.Error()
 		}
-		_ = s.jobs.Finish(ctx, jobID, "error", msg)
+		_ = s.jobs.FinishWithLogs(ctx, jobID, "error", msg, "")
 		return nil, errors.New(msg)
 	}
 
-	// Pour un reboot, la connexion WS va couper très vite : libère le verrou après 10s
 	if action == protocol.ActionOSReboot {
 		go func() {
 			time.Sleep(10 * time.Second)
-			s.clearRunning(agentID, jobID)
+			s.popRunning(agentID, jobID)
 		}()
 	}
 
 	return &job, nil
 }
 
-func (s *OSUpdateService) HandleCommandLog(ctx context.Context, agentID string, p *protocol.CommandLogPayload) {
+func (s *OSUpdateService) HandleCommandLog(_ context.Context, agentID string, p *protocol.CommandLogPayload) {
 	if p == nil || p.JobID == "" {
 		return
 	}
-	_ = s.jobs.AppendLog(ctx, p.JobID, p.Line)
+	// Bufferise les logs en mémoire (cap 128 KiB) au lieu d'une écriture SQLite par ligne
+	s.mu.Lock()
+	if cur, ok := s.running[agentID]; ok && cur != nil && cur.id == p.JobID && cur.logs.Len() < 131072 {
+		cur.logs.WriteString(p.Line)
+		cur.logs.WriteByte('\n')
+	}
+	s.mu.Unlock()
+
 	s.state.Broadcast("os_job_log", map[string]any{
 		"agent_id": agentID,
 		"job_id":   p.JobID,
@@ -135,12 +143,12 @@ func (s *OSUpdateService) HandleCommandResult(ctx context.Context, agentID strin
 	if p == nil || p.JobID == "" {
 		return
 	}
-	s.clearRunning(agentID, p.JobID)
+	logs := s.popRunning(agentID, p.JobID)
 	status := p.Status
 	if status != "ok" {
 		status = "error"
 	}
-	_ = s.jobs.Finish(ctx, p.JobID, status, p.Error)
+	_ = s.jobs.FinishWithLogs(ctx, p.JobID, status, p.Error, logs)
 	if len(p.OSUpdates) > 0 {
 		s.state.SetExtension(agentID, "os_updates", p.OSUpdates)
 	}
@@ -170,7 +178,7 @@ func (s *OSUpdateService) OnAgentDisconnected(ctx context.Context, agentID strin
 		delete(s.running, agentID)
 	}
 	s.mu.Unlock()
-	if !ok || cur.id == "" {
+	if !ok || cur == nil || cur.id == "" {
 		return
 	}
 	status := "error"
@@ -179,7 +187,7 @@ func (s *OSUpdateService) OnAgentDisconnected(ctx context.Context, agentID strin
 		status = "ok"
 		errMsg = ""
 	}
-	_ = s.jobs.Finish(ctx, cur.id, status, errMsg)
+	_ = s.jobs.FinishWithLogs(ctx, cur.id, status, errMsg, cur.logs.String())
 	s.state.Broadcast("os_job_result", map[string]any{
 		"agent_id": agentID,
 		"job_id":   cur.id,
@@ -189,10 +197,12 @@ func (s *OSUpdateService) OnAgentDisconnected(ctx context.Context, agentID strin
 	})
 }
 
-func (s *OSUpdateService) clearRunning(agentID, jobID string) {
+func (s *OSUpdateService) popRunning(agentID, jobID string) string {
 	s.mu.Lock()
-	if s.running[agentID].id == jobID {
+	defer s.mu.Unlock()
+	if cur, ok := s.running[agentID]; ok && cur != nil && cur.id == jobID {
 		delete(s.running, agentID)
+		return cur.logs.String()
 	}
-	s.mu.Unlock()
+	return ""
 }

@@ -120,7 +120,7 @@ func (h *AgentHandler) inferHubWSURL(r *http.Request) string {
 		return u + "/ws/agent"
 	}
 	scheme := "ws"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+	if isHTTPS(r, h.cfg) {
 		scheme = "wss"
 	}
 	return scheme + "://" + r.Host + "/ws/agent"

@@ -75,10 +75,6 @@ func (d *DockerCollector) Check(ctx context.Context) error {
 	return nil
 }
 
-func (d *DockerCollector) Available(ctx context.Context) bool {
-	return d.Check(ctx) == nil
-}
-
 type dockerContainerListItem struct {
 	ID      string   `json:"Id"`
 	Names   []string `json:"Names"`

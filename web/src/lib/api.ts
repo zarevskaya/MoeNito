@@ -164,7 +164,6 @@ export const api = {
 
   listAgents: () => req<{ agents: Agent[] }>('GET', '/api/v1/agents'),
   createAgent: (name: string) => req<{ agent: Agent; token: string; compose_snippet: string }>('POST', '/api/v1/agents', { name }),
-  getAgent: (id: string) => req<Agent>('GET', `/api/v1/agents/${encodeURIComponent(id)}`),
   renameAgent: (id: string, name: string) => req('PATCH', `/api/v1/agents/${encodeURIComponent(id)}`, { name }),
   deleteAgent: (id: string) => req('DELETE', `/api/v1/agents/${encodeURIComponent(id)}`),
   getMetrics: (id: string, range: string) => req<{ range: string; points: MetricPoint[] }>('GET', `/api/v1/agents/${encodeURIComponent(id)}/metrics?range=${encodeURIComponent(range)}`),
@@ -182,7 +181,6 @@ export const api = {
   listAlertEvents: () => req<{ events: AlertEvent[] }>('GET', '/api/v1/alerts/events?limit=100'),
 
   getSettings: () => req<{ settings: Record<string, unknown>; channels: NotificationChannel[]; retention: { raw_hours: number; '5m_days': number; '1h_days': number } }>('GET', '/api/v1/settings'),
-  updateSettings: (patch: Record<string, unknown>) => req('PUT', '/api/v1/settings', patch),
   saveChannel: (ch: Partial<NotificationChannel> & { secret?: string }) => req<NotificationChannel>('POST', '/api/v1/notifications/channels', ch),
   testChannel: (id: string) => req<{ ok: boolean }>('POST', `/api/v1/notifications/channels/${encodeURIComponent(id)}/test`),
   deleteChannel: (id: string) => req('DELETE', `/api/v1/notifications/channels/${encodeURIComponent(id)}`),

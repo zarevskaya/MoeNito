@@ -26,7 +26,10 @@ export default defineConfig({
         ],
       },
       workbox: {
-        navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/healthz$/],
+        skipWaiting: true,
+        clientsClaim: true,
+        cleanupOutdatedCaches: true,
+        navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/healthz$/, /^\/install-updater\.sh$/],
       },
     }),
   ],

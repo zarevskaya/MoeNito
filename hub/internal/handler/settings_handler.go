@@ -3,6 +3,7 @@ package handler
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -110,6 +111,17 @@ func (h *SettingsHandler) SaveChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Config == "" {
 		body.Config = "{}"
+	}
+	if body.Kind != "log" {
+		var chCfg notifiers.ChannelConfig
+		if err := json.Unmarshal([]byte(body.Config), &chCfg); err != nil {
+			writeErr(w, http.StatusBadRequest, "Configuration JSON invalide")
+			return
+		}
+		if err := notifiers.ValidateChannelURL(chCfg.URL); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	if len(body.Events) == 0 {
 		body.Events = []string{"alert.triggered", "alert.resolved", "agent.offline"}

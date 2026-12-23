@@ -33,18 +33,15 @@ func (r *OSJobRepo) Create(ctx context.Context, j OSUpdateJob) error {
 	return err
 }
 
-func (r *OSJobRepo) AppendLog(ctx context.Context, id, line string) error {
-	// Cappe la taille des logs stockés à ~128 KiB par job
-	_, err := r.db.ExecContext(ctx, `UPDATE os_update_jobs
-		SET logs = CASE WHEN length(logs) < 131072 THEN logs || ? || char(10) ELSE logs END
-		WHERE id = ?`, line, id)
+func (r *OSJobRepo) FinishWithLogs(ctx context.Context, id, status, errMsg, logs string) error {
+	now := time.Now().Unix()
+	_, err := r.db.ExecContext(ctx, `UPDATE os_update_jobs SET status = ?, error = ?, logs = ?, finished_at = ? WHERE id = ?`,
+		status, errMsg, logs, now, id)
 	return err
 }
 
-func (r *OSJobRepo) Finish(ctx context.Context, id, status, errMsg string) error {
-	now := time.Now().Unix()
-	_, err := r.db.ExecContext(ctx, `UPDATE os_update_jobs SET status = ?, error = ?, finished_at = ? WHERE id = ?`,
-		status, errMsg, now, id)
+func (r *OSJobRepo) PurgeOlderThan(ctx context.Context, cutoff int64) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM os_update_jobs WHERE started_at < ?`, cutoff)
 	return err
 }
 

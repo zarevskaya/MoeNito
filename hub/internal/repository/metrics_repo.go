@@ -163,7 +163,9 @@ func (r *MetricsRepo) DownsampleAndPurge(ctx context.Context, now, rawCutoff, fi
 	if err != nil {
 		return err
 	}
-	// 1) Agrégation 5m depuis raw (buckets complets)
+	// 1) Agrégation 5m depuis raw (fenêtre incrémentale des 2 dernières heures)
+	fiveEnd := (now / 300) * 300
+	fiveStart := fiveEnd - 7200
 	if _, err := tx.ExecContext(ctx, `
 		INSERT OR REPLACE INTO metrics_5m
 		  (agent_id, bucket_ts, samples, cpu_pct_avg, cpu_pct_max, mem_pct_avg, mem_pct_max, mem_used_avg, load_1_avg, net_rx_bps_avg, net_tx_bps_avg, disk_read_avg, disk_write_avg, disk_used_max)
@@ -172,12 +174,14 @@ func (r *MetricsRepo) DownsampleAndPurge(ctx context.Context, now, rawCutoff, fi
 		  AVG(cpu_pct), MAX(cpu_pct), AVG(mem_pct), MAX(mem_pct), CAST(AVG(mem_used) AS INTEGER),
 		  AVG(load_1), AVG(net_rx_bps), AVG(net_tx_bps), AVG(disk_read_bps), AVG(disk_write_bps), MAX(disk_used_pct)
 		FROM metrics_raw
-		WHERE ts < ?
-		GROUP BY agent_id, b`, (now/300)*300); err != nil {
+		WHERE ts >= ? AND ts < ?
+		GROUP BY agent_id, b`, fiveStart, fiveEnd); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
-	// 2) Agrégation 1h depuis 5m
+	// 2) Agrégation 1h depuis 5m (fenêtre incrémentale des 6 dernières heures)
+	hourEnd := (now / 3600) * 3600
+	hourStart := hourEnd - 6*3600
 	if _, err := tx.ExecContext(ctx, `
 		INSERT OR REPLACE INTO metrics_1h
 		  (agent_id, bucket_ts, samples, cpu_pct_avg, cpu_pct_max, mem_pct_avg, mem_pct_max, mem_used_avg, load_1_avg, net_rx_bps_avg, net_tx_bps_avg, disk_read_avg, disk_write_avg, disk_used_max)
@@ -186,8 +190,8 @@ func (r *MetricsRepo) DownsampleAndPurge(ctx context.Context, now, rawCutoff, fi
 		  AVG(cpu_pct_avg), MAX(cpu_pct_max), AVG(mem_pct_avg), MAX(mem_pct_max), CAST(AVG(mem_used_avg) AS INTEGER),
 		  AVG(load_1_avg), AVG(net_rx_bps_avg), AVG(net_tx_bps_avg), AVG(disk_read_avg), AVG(disk_write_avg), MAX(disk_used_max)
 		FROM metrics_5m
-		WHERE bucket_ts < ?
-		GROUP BY agent_id, b`, (now/3600)*3600); err != nil {
+		WHERE bucket_ts >= ? AND bucket_ts < ?
+		GROUP BY agent_id, b`, hourStart, hourEnd); err != nil {
 		_ = tx.Rollback()
 		return err
 	}

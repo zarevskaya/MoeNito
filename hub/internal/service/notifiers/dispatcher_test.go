@@ -15,7 +15,16 @@ import (
 )
 
 func TestSecretCipherAndGotifyDispatch(t *testing.T) {
-	cipher := NewSecretCipher("test-master-secret-key")
+	cipher, err := NewSecretCipher(t.TempDir(), "test-master-secret-key")
+	if err != nil {
+		t.Fatalf("NewSecretCipher: %v", err)
+	}
+	if err := ValidateChannelURL("http://169.254.169.254/latest/meta-data"); err == nil {
+		t.Fatal("expected metadata link-local IP to be rejected")
+	}
+	if err := ValidateChannelURL("file:///etc/passwd"); err == nil {
+		t.Fatal("expected non-http scheme to be rejected")
+	}
 	enc, err := cipher.Encrypt("ch1", "Atoken123456")
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)

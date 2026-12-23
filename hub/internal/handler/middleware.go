@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"moenito/hub/internal/config"
-	"moenito/hub/internal/domain"
 	"moenito/hub/internal/service"
 )
 
@@ -62,7 +61,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -74,14 +73,21 @@ func csrfCheck(cfg *config.Config) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
+			if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+				writeErr(w, http.StatusForbidden, "Requête cross-site refusée")
+				return
+			}
 			origin := strings.TrimSpace(r.Header.Get("Origin"))
+			if origin == "" {
+				origin = strings.TrimSpace(r.Header.Get("Referer"))
+			}
 			if origin != "" {
 				u, err := url.Parse(origin)
 				if err != nil {
 					writeErr(w, http.StatusForbidden, "Origine invalide")
 					return
 				}
-				if cfg.AllowedOrigin != "" && strings.EqualFold(origin, cfg.AllowedOrigin) {
+				if cfg.AllowedOrigin != "" && strings.EqualFold(u.Scheme+"://"+u.Host, strings.TrimRight(cfg.AllowedOrigin, "/")) {
 					next.ServeHTTP(w, r)
 					return
 				}
@@ -114,13 +120,15 @@ func requireAuth(auth *service.AuthService) func(http.Handler) http.Handler {
 	}
 }
 
-func currentUser(r *http.Request) *domain.User {
-	u, _ := r.Context().Value(userCtxKey).(*domain.User)
-	return u
+func isHTTPS(r *http.Request, cfg *config.Config) bool {
+	if r.TLS != nil {
+		return true
+	}
+	return cfg.TrustProxy && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
 func setSessionCookie(w http.ResponseWriter, r *http.Request, cfg *config.Config, token string) {
-	secure := cfg.CookieSecure || r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	secure := cfg.CookieSecure || isHTTPS(r, cfg)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    token,
@@ -133,7 +141,7 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, cfg *config.Config
 }
 
 func clearSessionCookie(w http.ResponseWriter, r *http.Request, cfg *config.Config) {
-	secure := cfg.CookieSecure || r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	secure := cfg.CookieSecure || isHTTPS(r, cfg)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
@@ -145,7 +153,7 @@ func clearSessionCookie(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 	})
 }
 
-// loginLimiter limite les tentatives de connexion par IP (10 essais / 15 min).
+// loginLimiter limite les tentatives d'authentification par IP (10 essais / 15 min, borné en mémoire).
 type loginLimiter struct {
 	mu       sync.Mutex
 	attempts map[string][]time.Time
@@ -160,11 +168,22 @@ func (l *loginLimiter) allow(ip string) bool {
 	defer l.mu.Unlock()
 	now := time.Now()
 	cut := now.Add(-15 * time.Minute)
+	if len(l.attempts) > 5000 {
+		for k, times := range l.attempts {
+			if len(times) == 0 || !times[len(times)-1].After(cut) {
+				delete(l.attempts, k)
+			}
+		}
+	}
 	var kept []time.Time
 	for _, t := range l.attempts[ip] {
 		if t.After(cut) {
 			kept = append(kept, t)
 		}
+	}
+	if len(kept) == 0 {
+		delete(l.attempts, ip)
+		return true
 	}
 	l.attempts[ip] = kept
 	return len(kept) < 10

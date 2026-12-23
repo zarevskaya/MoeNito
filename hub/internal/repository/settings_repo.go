@@ -41,29 +41,15 @@ func (r *SettingsRepo) Set(ctx context.Context, key string, val any, now int64) 
 }
 
 func (r *SettingsRepo) ListChannels(ctx context.Context) ([]domain.NotificationChannel, error) {
-	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, kind, name, enabled, config_json, secret_enc, events_json, created_at, updated_at FROM notification_channels ORDER BY created_at DESC`)
+	items, err := r.ListChannelsWithSecrets(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []domain.NotificationChannel{}
-	for rows.Next() {
-		var c domain.NotificationChannel
-		var en int
-		var sec, evRaw string
-		if err := rows.Scan(&c.ID, &c.Kind, &c.Name, &en, &c.Config, &sec, &evRaw, &c.CreatedAt, &c.UpdatedAt); err != nil {
-			return nil, err
-		}
-		c.Enabled = en == 1
-		c.HasSecret = sec != ""
-		_ = json.Unmarshal([]byte(evRaw), &c.Events)
-		if c.Events == nil {
-			c.Events = []string{}
-		}
-		out = append(out, c)
+	out := make([]domain.NotificationChannel, len(items))
+	for i, it := range items {
+		out[i] = it.Channel
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 type ChannelWithSecret struct {

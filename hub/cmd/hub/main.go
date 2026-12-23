@@ -52,7 +52,11 @@ func main() {
 	// Live state & Event Bus
 	state := hubstate.NewRegistry()
 	bus := service.NewEventBus(logger)
-	notifCipher := notifiers.NewSecretCipher(cfg.SecretKey)
+	notifCipher, err := notifiers.NewSecretCipher(cfg.DataDir, cfg.SecretKey)
+	if err != nil {
+		logger.Error("failed to init notification cipher", "error", err)
+		os.Exit(1)
+	}
 	chanDispatcher := notifiers.NewChannelDispatcher(settingsRepo, notifCipher, logger)
 	bus.Register(notifiers.NewLogNotifier(logger))
 	bus.Register(chanDispatcher)
@@ -63,7 +67,7 @@ func main() {
 	osUpdateSvc := service.NewOSUpdateService(osJobRepo, agentRepo, state)
 	alertSvc := service.NewAlertService(alertRepo, agentRepo, bus)
 	ingestSvc := service.NewIngestService(agentRepo, metricsRepo, alertSvc, state, bus)
-	retentionSvc := service.NewRetentionService(metricsRepo, sessionRepo, alertSvc, cfg.RetentionRaw, cfg.Retention5m, cfg.Retention1h, logger)
+	retentionSvc := service.NewRetentionService(metricsRepo, sessionRepo, osJobRepo, alertSvc, cfg.RetentionRaw, cfg.Retention5m, cfg.Retention1h, logger)
 
 	webFS, err := hubembed.WebFS()
 	if err != nil {
