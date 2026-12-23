@@ -66,7 +66,13 @@ export function App() {
     setAgents((prev) =>
       prev.map((a) =>
         a.id === ev.agent_id
-          ? { ...a, status: 'online', last_seen_at: ev.ts, latest: ev.system ?? a.latest }
+          ? {
+              ...a,
+              status: 'online',
+              last_seen_at: ev.ts,
+              latest: ev.system ?? a.latest,
+              extensions: ev.extensions ?? a.extensions,
+            }
           : a,
       ),
     );

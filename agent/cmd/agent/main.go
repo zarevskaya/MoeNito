@@ -31,6 +31,7 @@ func main() {
 		dockerCol = collector.NewDockerCollector(cfg.DockerHost)
 	}
 	extReg := collector.NewRegistry()
+	extReg.Register(collector.NewOSUpdatesCollector())
 
 	logger.Info("starting moenito-agent", "version", version, "hub", cfg.HubURL, "hostname", cfg.Hostname)
 	client := transport.NewClient(cfg, version, sysCol, dockerCol, extReg, logger)

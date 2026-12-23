@@ -1,6 +1,10 @@
 package domain
 
-import "moenito/shared/model"
+import (
+	"encoding/json"
+
+	"moenito/shared/model"
+)
 
 type User struct {
 	ID           int64  `json:"id"`
@@ -37,7 +41,8 @@ type Agent struct {
 	LastSeenAt   int64                `json:"last_seen_at"`
 	CreatedAt    int64                `json:"created_at"`
 	UpdatedAt    int64                `json:"updated_at"`
-	Latest       *model.SystemMetrics `json:"latest,omitempty"`
+	Latest       *model.SystemMetrics       `json:"latest,omitempty"`
+	Extensions   map[string]json.RawMessage `json:"extensions,omitempty"`
 }
 
 type MetricPoint struct {

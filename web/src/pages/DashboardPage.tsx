@@ -1,4 +1,4 @@
-import { Cpu, HardDrive, MemoryStick, Network, Plus, Server } from 'lucide-react';
+import { ArrowUpCircle, Cpu, HardDrive, MemoryStick, Network, Plus, Server } from 'lucide-react';
 import type { Agent } from '../lib/api';
 import { fmtBps, fmtBytes, fmtPct, fmtUptime } from '../lib/format';
 import { Badge, Button, Card, ProgressBar } from '../components/ui/Primitives';
@@ -97,6 +97,20 @@ export function DashboardPage({
                       <span className="flex items-center gap-1"><Network className="h-3.5 w-3.5" /> ↓ {fmtBps(m.net_rx_bps)} · ↑ {fmtBps(m.net_tx_bps)}</span>
                       <span>Load {m.load_1.toFixed(2)} · Up {fmtUptime(m.uptime_sec)}</span>
                     </div>
+                    {a.extensions?.os_updates && (a.extensions.os_updates.available > 0 || a.extensions.os_updates.reboot_required) && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {a.extensions.os_updates.available > 0 && (
+                          <Badge tone={a.extensions.os_updates.security > 0 ? 'warn' : 'accent'}>
+                            <ArrowUpCircle className="h-3 w-3" />
+                            {a.extensions.os_updates.available} MàJ OS
+                            {a.extensions.os_updates.security > 0 ? ` (${a.extensions.os_updates.security} sécu)` : ''}
+                          </Badge>
+                        )}
+                        {a.extensions.os_updates.reboot_required && (
+                          <Badge tone="err">Redémarrage requis</Badge>
+                        )}
+                      </div>
+                    )}
                   </>
                 ) : (
                   <p className="text-xs text-zinc-500 py-4 text-center">En attente des premières métriques…</p>

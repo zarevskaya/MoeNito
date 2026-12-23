@@ -40,6 +40,15 @@ export interface ContainerStat {
   started_at: number;
 }
 
+export interface OSUpdatesInfo {
+  available: number;
+  security: number;
+  reboot_required: boolean;
+  manager: string;
+  checked_at: number;
+  packages?: string[];
+}
+
 export interface Agent {
   id: string;
   name: string;
@@ -56,6 +65,10 @@ export interface Agent {
   last_seen_at: number;
   created_at: number;
   latest?: SystemMetrics;
+  extensions?: {
+    os_updates?: OSUpdatesInfo;
+    [key: string]: unknown;
+  };
 }
 
 export interface MetricPoint {

@@ -95,24 +95,34 @@ func (s *SystemCollector) Collect(ctx context.Context) model.SystemMetrics {
 		out.UptimeSec = up
 	}
 
-	// Partitions physiques pertinentes
-	if parts, err := disk.PartitionsWithContext(ctx, false); err == nil {
+	// Partitions physiques pertinentes (y compris disques montés sous /host/srv, /host/mnt, /host/media, /host/root)
+	if parts, err := disk.PartitionsWithContext(ctx, true); err == nil {
 		seenDev := make(map[string]struct{})
+		seenMount := make(map[string]struct{})
 		var maxPct float64
 		for _, p := range parts {
 			if shouldSkipFS(p.Fstype, p.Mountpoint) {
 				continue
 			}
-			if _, ok := seenDev[p.Device]; ok {
+			displayMount := normalizeMount(p.Mountpoint)
+			if p.Device != "" && strings.HasPrefix(p.Device, "/dev/") {
+				if _, ok := seenDev[p.Device]; ok {
+					continue
+				}
+			}
+			if _, ok := seenMount[displayMount]; ok {
 				continue
 			}
-			seenDev[p.Device] = struct{}{}
 			u, err := disk.UsageWithContext(ctx, p.Mountpoint)
 			if err != nil || u == nil || u.Total == 0 {
 				continue
 			}
+			if p.Device != "" && strings.HasPrefix(p.Device, "/dev/") {
+				seenDev[p.Device] = struct{}{}
+			}
+			seenMount[displayMount] = struct{}{}
 			out.Disks = append(out.Disks, model.DiskStat{
-				Mount:   p.Mountpoint,
+				Mount:   displayMount,
 				FS:      p.Fstype,
 				Total:   u.Total,
 				Used:    u.Used,
@@ -176,13 +186,25 @@ func (s *SystemCollector) Collect(ctx context.Context) model.SystemMetrics {
 	return out
 }
 
+func normalizeMount(mount string) string {
+	if mount == "/host/root" {
+		return "/"
+	}
+	for _, pfx := range []string{"/host/srv", "/host/mnt", "/host/media"} {
+		if mount == pfx || strings.HasPrefix(mount, pfx+"/") {
+			return strings.TrimPrefix(mount, "/host")
+		}
+	}
+	return mount
+}
+
 func shouldSkipFS(fsType, mount string) bool {
 	switch strings.ToLower(fsType) {
 	case "tmpfs", "devtmpfs", "proc", "sysfs", "cgroup", "cgroup2", "overlay", "squashfs",
-		"autofs", "mqueue", "hugetlbfs", "debugfs", "tracefs", "fusectl", "configfs", "pstore", "nsfs", "ramfs":
+		"autofs", "mqueue", "hugetlbfs", "debugfs", "tracefs", "fusectl", "configfs", "pstore", "nsfs", "ramfs", "rpc_pipefs", "devpts", "securityfs":
 		return true
 	}
-	for _, pfx := range []string{"/proc", "/sys", "/dev", "/run", "/var/lib/docker"} {
+	for _, pfx := range []string{"/proc", "/sys", "/dev", "/run", "/etc", "/var/lib/docker", "/host/proc", "/host/sys", "/host/var"} {
 		if mount == pfx || strings.HasPrefix(mount, pfx+"/") {
 			return true
 		}

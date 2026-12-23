@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Box, HardDrive } from 'lucide-react';
+import { ArrowLeft, ArrowUpCircle, Box, CheckCircle2, HardDrive } from 'lucide-react';
 import { api, type Agent, type ContainerStat, type MetricPoint } from '../lib/api';
 import { fmtBytes, fmtPct, fmtUptime } from '../lib/format';
 import { MetricCharts } from '../components/charts/MetricCharts';
@@ -82,6 +82,49 @@ export function ServerDetailPage({ agent, onBack }: { agent: Agent; onBack: () =
       </div>
 
       <MetricCharts points={points} range={range} />
+
+      {/* Mises à jour système (OS) */}
+      {agent.extensions?.os_updates && (
+        <Card className="p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold flex items-center gap-2">
+              {agent.extensions.os_updates.available > 0 ? (
+                <ArrowUpCircle className="h-4 w-4 text-amber-500" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+              )}
+              Mises à jour du système ({agent.extensions.os_updates.manager.toUpperCase()})
+            </h3>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Badge tone={agent.extensions.os_updates.available > 0 ? (agent.extensions.os_updates.security > 0 ? 'warn' : 'accent') : 'ok'}>
+                {agent.extensions.os_updates.available > 0
+                  ? `${agent.extensions.os_updates.available} paquet${agent.extensions.os_updates.available > 1 ? 's' : ''} à mettre à jour`
+                  : 'Système à jour'}
+              </Badge>
+              {agent.extensions.os_updates.security > 0 && (
+                <Badge tone="err">{agent.extensions.os_updates.security} sécurité</Badge>
+              )}
+              {agent.extensions.os_updates.reboot_required && (
+                <Badge tone="err">Redémarrage requis</Badge>
+              )}
+            </div>
+          </div>
+          {agent.extensions.os_updates.packages && agent.extensions.os_updates.packages.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {agent.extensions.os_updates.packages.map((pkg) => (
+                <span key={pkg} className="rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-100/70 dark:bg-zinc-900 px-2 py-0.5 text-xs font-mono text-zinc-700 dark:text-zinc-300">
+                  {pkg}
+                </span>
+              ))}
+              {agent.extensions.os_updates.available > agent.extensions.os_updates.packages.length && (
+                <span className="text-xs text-zinc-500 self-center">
+                  +{agent.extensions.os_updates.available - agent.extensions.os_updates.packages.length} autres
+                </span>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
 
       {/* Partitions disques */}
       {m?.disks && m.disks.length > 0 && (

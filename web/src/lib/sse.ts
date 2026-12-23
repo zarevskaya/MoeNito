@@ -1,11 +1,12 @@
 import { useEffect } from 'react';
-import type { SystemMetrics } from './api';
+import type { OSUpdatesInfo, SystemMetrics } from './api';
 
 export interface LiveMetricsEvent {
   agent_id: string;
   status: 'online' | 'offline';
   ts: number;
   system?: SystemMetrics;
+  extensions?: { os_updates?: OSUpdatesInfo; [key: string]: unknown };
   containers?: number;
 }
 

@@ -75,8 +75,10 @@ func (s *AgentService) ListWithLatest(ctx context.Context) ([]domain.Agent, erro
 	for i := range list {
 		if live := s.state.GetLatest(list[i].ID); live != nil {
 			list[i].Latest = live
-		} else if dbLatest, err := s.metrics.LatestSystem(ctx, list[i].ID); err == nil && dbLatest != nil {
+			list[i].Extensions = s.state.GetExtensions(list[i].ID)
+		} else if dbLatest, dbExts, err := s.metrics.LatestSystem(ctx, list[i].ID); err == nil && dbLatest != nil {
 			list[i].Latest = dbLatest
+			list[i].Extensions = dbExts
 		}
 		if s.state.IsOnline(list[i].ID) {
 			list[i].Status = "online"
@@ -92,8 +94,10 @@ func (s *AgentService) Get(ctx context.Context, id string) (*domain.Agent, error
 	}
 	if live := s.state.GetLatest(a.ID); live != nil {
 		a.Latest = live
-	} else if dbLatest, err := s.metrics.LatestSystem(ctx, a.ID); err == nil && dbLatest != nil {
+		a.Extensions = s.state.GetExtensions(a.ID)
+	} else if dbLatest, dbExts, err := s.metrics.LatestSystem(ctx, a.ID); err == nil && dbLatest != nil {
 		a.Latest = dbLatest
+		a.Extensions = dbExts
 	}
 	if s.state.IsOnline(a.ID) {
 		a.Status = "online"
@@ -143,6 +147,11 @@ services:
     volumes:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
+      # Disques supplémentaires du serveur (ex. NAS / OpenMediaVault sous /srv) :
+      - /srv:/host/srv:ro,rslave
+      # Détection lecture seule des mises à jour OS (Debian / Ubuntu / OMV) :
+      - /var/lib/dpkg:/host/var/lib/dpkg:ro
+      - /var/lib/apt/lists:/host/var/lib/apt/lists:ro
       # Optionnel (supprimez cette ligne si Docker n'est pas installé) :
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:

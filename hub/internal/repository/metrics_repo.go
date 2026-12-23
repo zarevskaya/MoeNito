@@ -73,7 +73,7 @@ func (r *MetricsRepo) ListContainers(ctx context.Context, agentID string) ([]mod
 	return out, rows.Err()
 }
 
-func (r *MetricsRepo) LatestSystem(ctx context.Context, agentID string) (*model.SystemMetrics, error) {
+func (r *MetricsRepo) LatestSystem(ctx context.Context, agentID string) (*model.SystemMetrics, map[string]json.RawMessage, error) {
 	var s model.SystemMetrics
 	var extraRaw string
 	err := r.db.QueryRowContext(ctx,
@@ -81,17 +81,18 @@ func (r *MetricsRepo) LatestSystem(ctx context.Context, agentID string) (*model.
 		 FROM metrics_raw WHERE agent_id = ? ORDER BY ts DESC LIMIT 1`, agentID).
 		Scan(&s.CPUPct, &s.MemUsed, &s.MemTotal, &s.MemPct, &s.SwapUsed, &s.SwapTotal, &s.Load1, &s.Load5, &s.Load15, &s.NetRxBps, &s.NetTxBps, &s.DiskReadBps, &s.DiskWriteBps, &s.DiskUsedPct, &s.UptimeSec, &extraRaw)
 	if err == sql.ErrNoRows {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var extra struct {
-		Disks []model.DiskStat `json:"disks"`
+		Disks      []model.DiskStat           `json:"disks"`
+		Extensions map[string]json.RawMessage `json:"extensions"`
 	}
 	_ = json.Unmarshal([]byte(extraRaw), &extra)
 	s.Disks = extra.Disks
-	return &s, nil
+	return &s, extra.Extensions, nil
 }
 
 // QuerySeries lit automatiquement depuis metrics_raw (1h/24h), metrics_5m (7d) ou metrics_1h (30d).
