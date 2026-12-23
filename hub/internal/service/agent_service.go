@@ -122,8 +122,9 @@ func BuildAgentCompose(name, hubWSURL, token, version string) string {
 	if strings.TrimSpace(hubWSURL) == "" {
 		hubWSURL = "wss://votre-hub.exemple.fr/ws/agent"
 	}
-	if strings.TrimSpace(version) == "" {
-		version = "0.1.0"
+	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
+	if version == "" {
+		version = "0.2.1"
 	}
 	return fmt.Sprintf(`name: moenito-agent
 
