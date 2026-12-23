@@ -25,13 +25,60 @@ Système de monitoring serveur auto-hébergé léger, mono-utilisateur, composé
    docker compose --profile agent up -d
    ```
 
-## Utilisation avec `docker-socket-proxy`
+## Utilisation sécurisée avec `docker-socket-proxy` (recommandé)
 
-Dans le `docker-compose.yml` de l’agent, retirez le montage `/var/run/docker.sock:ro` et définissez :
+Monter `/var/run/docker.sock` directement dans un conteneur donne un accès complet à l’API Docker (même avec `:ro`, un client peut quand même envoyer des requêtes `POST`).  
+Pour appliquer strictement le **principe du moindre privilège**, vous pouvez intercaler un proxy lecture seule (`tecnativa/docker-socket-proxy`) qui n’autorise **que la lecture des conteneurs** (`CONTAINERS=1`, `POST=0`) :
+
 ```yaml
-environment:
-  MOENITO_DOCKER_HOST: tcp://docker-socket-proxy:2375
+name: moenito-agent
+
+services:
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3
+    container_name: moenito-socket-proxy
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /run
+    environment:
+      CONTAINERS: "1"   # autorise uniquement la liste et les stats des conteneurs
+      POST: "0"         # interdit toute écriture / démarrage / arrêt / suppression
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - moenito-agent-net
+
+  agent:
+    image: ghcr.io/zarevskaya/moenito-agent:0.1.0
+    container_name: moenito-agent
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      - docker-socket-proxy
+    environment:
+      MOENITO_HUB_URL: wss://votre-hub.exemple.fr/ws/agent
+      MOENITO_AGENT_TOKEN: mnt_votre_token
+      MOENITO_DOCKER_HOST: tcp://docker-socket-proxy:2375
+      HOST_PROC: /host/proc
+      HOST_SYS: /host/sys
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      # Aucun montage /var/run/docker.sock nécessaire ici !
+    networks:
+      - moenito-agent-net
+
+networks:
+  moenito-agent-net:
+    driver: bridge
 ```
+
+> **Note** : Si Docker n’est pas installé sur la machine surveillée, il suffit de définir `MOENITO_DISABLE_DOCKER=true` et de ne monter ni le socket ni le proxy.
 
 ## Développement & Tests
 
