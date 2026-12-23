@@ -11,16 +11,19 @@ Système de monitoring serveur auto-hébergé léger, mono-utilisateur, composé
 
 ## Démarrage rapide (Docker Compose · GHCR)
 
-1. Copiez le fichier d’environnement et générez automatiquement votre clé secrète `MOENITO_SECRET_KEY` (chiffrement des futurs secrets Gotify / webhooks) :
+1. Créez le dossier, téléchargez `docker-compose.yml` et `.env.example`, puis générez votre clé secrète `MOENITO_SECRET_KEY` :
    ```bash
+   mkdir -p moenito && cd moenito
+   curl -fsSLO https://raw.githubusercontent.com/zarevskaya/MoeNito/main/docker-compose.yml
+   curl -fsSLO https://raw.githubusercontent.com/zarevskaya/MoeNito/main/.env.example
    cp .env.example .env
    sed -i "s|^MOENITO_SECRET_KEY=.*|MOENITO_SECRET_KEY=$(openssl rand -hex 32)|" .env
    ```
-2. Téléchargez et démarrez le **Hub** :
+2. Téléchargez l’image et démarrez le **Hub** :
    ```bash
    docker compose pull && docker compose up -d
    ```
-3. Ouvrez `http://localhost:8090`, créez votre compte administrateur unique, puis allez dans **Nœuds** pour générer un agent et copier son `docker-compose.yml` pré-rempli.
+3. Ouvrez `http://<IP-du-serveur>:8090`, créez votre compte administrateur unique, puis allez dans **Nœuds** pour générer un agent et copier son `docker-compose.yml` pré-rempli.
 4. *(Optionnel)* Pour surveiller aussi la machine locale où tourne le Hub, ajoutez le token généré dans `.env` puis lancez le profil agent :
    ```bash
    sed -i "s|^MOENITO_AGENT_TOKEN=.*|MOENITO_AGENT_TOKEN=mnt_votre_token|" .env
