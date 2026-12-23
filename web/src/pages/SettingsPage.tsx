@@ -126,6 +126,7 @@ export function SettingsPage({
   const [copiedSecret, setCopiedSecret] = useState(false);
 
   // Formulaire canal
+  const [showChannelForm, setShowChannelForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingHasSecret, setEditingHasSecret] = useState(false);
   const [kind, setKind] = useState<NotificationChannel['kind']>('gotify');
@@ -167,6 +168,7 @@ export function SettingsPage({
   };
 
   const resetForm = () => {
+    setShowChannelForm(false);
     setEditingId(null);
     setEditingHasSecret(false);
     setKind('gotify');
@@ -177,8 +179,16 @@ export function SettingsPage({
     setEvents(['alert.triggered', 'alert.resolved', 'agent.offline']);
   };
 
+  const normalizeEvents = (raw?: string[]) => {
+    const normalized = (raw || []).map((e) =>
+      e === 'firing' ? 'alert.triggered' : e === 'resolved' ? 'alert.resolved' : e === 'offline' ? 'agent.offline' : e === 'online' ? 'agent.online' : e,
+    );
+    return normalized.length > 0 ? Array.from(new Set(normalized)) : ['alert.triggered', 'alert.resolved', 'agent.offline'];
+  };
+
   const startEdit = (c: NotificationChannel) => {
     const cfg = parseChannelConfig(c.config_json);
+    setShowChannelForm(true);
     setEditingId(c.id);
     setEditingHasSecret(c.has_secret);
     setKind(c.kind);
@@ -186,11 +196,32 @@ export function SettingsPage({
     setUrl(cfg.url);
     setPriority(cfg.priority);
     setSecret('');
-    const normalized = (c.events || []).map((e) =>
-      e === 'firing' ? 'alert.triggered' : e === 'resolved' ? 'alert.resolved' : e === 'offline' ? 'agent.offline' : e === 'online' ? 'agent.online' : e,
-    );
-    setEvents(normalized.length > 0 ? Array.from(new Set(normalized)) : ['alert.triggered', 'alert.resolved', 'agent.offline']);
+    setEvents(normalizeEvents(c.events));
     setFeedback(null);
+  };
+
+  const handleToggleChannelEvent = async (c: NotificationChannel, eventKey: string) => {
+    setFeedback(null);
+    const current = normalizeEvents(c.events);
+    const has = current.includes(eventKey);
+    const next = has ? current.filter((k) => k !== eventKey) : [...current, eventKey];
+    if (next.length === 0) {
+      setFeedback({ type: 'err', text: 'Un canal doit écouter au moins un événement.' });
+      return;
+    }
+    try {
+      await api.saveChannel({
+        id: c.id,
+        kind: c.kind,
+        name: c.name,
+        enabled: c.enabled,
+        config_json: c.config_json,
+        events: next,
+      });
+      setChannels((prev) => prev.map((ch) => (ch.id === c.id ? { ...ch, events: next } : ch)));
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Enregistrement impossible' });
+    }
   };
 
   const toggleEvent = (key: string) => {
@@ -600,20 +631,33 @@ export function SettingsPage({
       {/* ONGLET 2 : NOTIFICATIONS */}
       {tab === 'notifications' && (
         <Card className="p-5 space-y-5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold flex items-center gap-2">
                 <Bell className="h-4 w-4 text-violet-500" />
                 Canaux de notification (Gotify, ntfy, Webhook)
               </h2>
               <p className="text-xs text-zinc-500 mt-0.5">
-                Les jetons sont chiffrés en AES-256-GCM en base. Configurez les seuils dans l’onglet Alertes.
+                Les jetons sont chiffrés en AES-256-GCM en base. Cliquez directement sur les événements d’un canal pour les activer/désactiver.
               </p>
             </div>
-            {editingId && (
+            {showChannelForm ? (
               <Button variant="ghost" size="sm" onClick={resetForm}>
                 <X className="h-3.5 w-3.5" />
-                Annuler l’édition
+                Fermer
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  resetForm();
+                  setShowChannelForm(true);
+                  setFeedback(null);
+                }}
+              >
+                <Plus className="h-4 w-4" />
+                Ajouter un canal
               </Button>
             )}
           </div>
@@ -636,169 +680,212 @@ export function SettingsPage({
             </div>
           )}
 
-          <form onSubmit={saveChannel} className="space-y-4 rounded-xl border border-zinc-200/80 dark:border-zinc-800 p-4 bg-zinc-50/50 dark:bg-zinc-900/40">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-zinc-500 mb-1">Type de canal</label>
-                <Select value={kind} onChange={(e) => setKind(e.target.value as NotificationChannel['kind'])}>
-                  <option value="gotify">Gotify</option>
-                  <option value="ntfy">ntfy</option>
-                  <option value="webhook">Webhook JSON</option>
-                  <option value="log">Log interne</option>
-                </Select>
+          {showChannelForm && (
+            <form onSubmit={saveChannel} className="space-y-4 rounded-xl border border-violet-500/30 p-4 bg-zinc-50/70 dark:bg-zinc-900/50">
+              <div className="text-xs font-semibold text-violet-500">
+                {editingId ? `Modifier le canal « ${name} »` : 'Nouveau canal de notification'}
               </div>
-              <div>
-                <label className="block text-xs font-medium text-zinc-500 mb-1">Nom du canal</label>
-                <Input placeholder="Ex. Mon Gotify" value={name} onChange={(e) => setName(e.target.value)} required />
-              </div>
-            </div>
-
-            {kind !== 'log' && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className={kind === 'gotify' ? 'sm:col-span-2' : 'sm:col-span-3'}>
-                  <label className="block text-xs font-medium text-zinc-500 mb-1">URL du serveur</label>
-                  <Input type="url" placeholder={urlPlaceholder} value={url} onChange={(e) => setUrl(e.target.value)} required />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-zinc-500 mb-1">Type de canal</label>
+                  <Select value={kind} onChange={(e) => setKind(e.target.value as NotificationChannel['kind'])}>
+                    <option value="gotify">Gotify</option>
+                    <option value="ntfy">ntfy</option>
+                    <option value="webhook">Webhook JSON</option>
+                    <option value="log">Log interne</option>
+                  </Select>
                 </div>
-                {kind === 'gotify' && (
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-500 mb-1">Priorité (1–10)</label>
+                <div>
+                  <label className="block text-xs font-medium text-zinc-500 mb-1">Nom du canal</label>
+                  <Input placeholder="Ex. Mon Gotify" value={name} onChange={(e) => setName(e.target.value)} required />
+                </div>
+              </div>
+
+              {kind !== 'log' && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className={kind === 'gotify' ? 'sm:col-span-2' : 'sm:col-span-3'}>
+                    <label className="block text-xs font-medium text-zinc-500 mb-1">URL du serveur</label>
+                    <Input type="url" placeholder={urlPlaceholder} value={url} onChange={(e) => setUrl(e.target.value)} required />
+                  </div>
+                  {kind === 'gotify' && (
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-500 mb-1">Priorité (1–10)</label>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={10}
+                        value={priority}
+                        onChange={(e) => setPriority(Math.max(1, Math.min(10, Number(e.target.value) || 5)))}
+                      />
+                    </div>
+                  )}
+                  <div className="sm:col-span-3">
+                    <label className="block text-xs font-medium text-zinc-500 mb-1 flex items-center gap-1.5">
+                      <KeyRound className="h-3.5 w-3.5" />
+                      {kind === 'gotify' ? 'Jeton d’application Gotify' : 'Jeton Bearer (optionnel)'}
+                    </label>
                     <Input
-                      type="number"
-                      min={1}
-                      max={10}
-                      value={priority}
-                      onChange={(e) => setPriority(Math.max(1, Math.min(10, Number(e.target.value) || 5)))}
+                      type="password"
+                      placeholder={secretPlaceholder}
+                      value={secret}
+                      onChange={(e) => setSecret(e.target.value)}
+                      required={kind === 'gotify' && !editingHasSecret}
                     />
                   </div>
-                )}
-                <div className="sm:col-span-3">
-                  <label className="block text-xs font-medium text-zinc-500 mb-1 flex items-center gap-1.5">
-                    <KeyRound className="h-3.5 w-3.5" />
-                    {kind === 'gotify' ? 'Jeton d’application Gotify' : 'Jeton Bearer (optionnel)'}
-                  </label>
-                  <Input
-                    type="password"
-                    placeholder={secretPlaceholder}
-                    value={secret}
-                    onChange={(e) => setSecret(e.target.value)}
-                    required={kind === 'gotify' && !editingHasSecret}
-                  />
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <div className="text-xs font-medium text-zinc-500">Être alerté pour :</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {EVENT_OPTIONS.map((opt) => {
+                    const checked = events.includes(opt.key);
+                    return (
+                      <label
+                        key={opt.key}
+                        className={`flex items-start gap-2.5 rounded-lg border p-2.5 cursor-pointer transition text-xs ${
+                          checked
+                            ? 'border-violet-500/50 bg-violet-500/10'
+                            : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleEvent(opt.key)}
+                          className="mt-0.5 rounded accent-violet-600"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-medium">{opt.label}</div>
+                          <div className="text-[11px] text-zinc-500">{opt.desc}</div>
+                        </div>
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
-            )}
 
-            <div className="space-y-2">
-              <div className="text-xs font-medium text-zinc-500">Être alerté pour :</div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {EVENT_OPTIONS.map((opt) => {
-                  const checked = events.includes(opt.key);
-                  return (
-                    <label
-                      key={opt.key}
-                      className={`flex items-start gap-2.5 rounded-lg border p-2.5 cursor-pointer transition text-xs ${
-                        checked
-                          ? 'border-violet-500/50 bg-violet-500/10'
-                          : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleEvent(opt.key)}
-                        className="mt-0.5 rounded accent-violet-600"
-                      />
-                      <div className="min-w-0">
-                        <div className="font-medium">{opt.label}</div>
-                        <div className="text-[11px] text-zinc-500">{opt.desc}</div>
-                      </div>
-                    </label>
-                  );
-                })}
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="default" size="sm" onClick={resetForm}>
+                  Annuler
+                </Button>
+                <Button type="submit" variant="primary" size="sm" disabled={saving}>
+                  <Plus className="h-4 w-4" />
+                  {saving ? 'Enregistrement…' : editingId ? 'Enregistrer les modifications' : 'Ajouter le canal'}
+                </Button>
               </div>
-            </div>
-
-            <div className="flex justify-end">
-              <Button type="submit" variant="primary" disabled={saving}>
-                <Plus className="h-4 w-4" />
-                {saving ? 'Enregistrement…' : editingId ? 'Enregistrer les modifications' : 'Ajouter le canal'}
-              </Button>
-            </div>
-          </form>
+            </form>
+          )}
 
           {channels.length === 0 ? (
-            <p className="text-xs text-zinc-500 text-center py-4">Aucun canal de notification configuré.</p>
+            <div className="rounded-xl border border-dashed border-zinc-300 dark:border-zinc-800 p-6 text-center space-y-2">
+              <p className="text-xs text-zinc-500">Aucun canal de notification configuré pour le moment.</p>
+              {!showChannelForm && (
+                <Button
+                  variant="default"
+                  size="sm"
+                  onClick={() => {
+                    resetForm();
+                    setShowChannelForm(true);
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Configurer Gotify, ntfy ou Webhook
+                </Button>
+              )}
+            </div>
           ) : (
             <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800">
               {channels.map((c) => {
                 const cfg = parseChannelConfig(c.config_json);
+                const activeEvs = normalizeEvents(c.events);
                 return (
                   <div
                     key={c.id}
-                    className={`py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                      c.enabled ? '' : 'opacity-60'
-                    }`}
+                    className={`py-4 flex flex-col gap-3 ${c.enabled ? '' : 'opacity-60'}`}
                   >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <Badge tone="accent">{c.kind.toUpperCase()}</Badge>
-                        <span className="font-semibold text-sm">{c.name}</span>
-                        {!c.enabled && <Badge tone="neutral">En pause</Badge>}
-                        {c.has_secret && (
-                          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-500">
-                            <KeyRound className="h-3 w-3" /> Jeton configuré
-                          </span>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Badge tone="accent">{c.kind.toUpperCase()}</Badge>
+                          <span className="font-semibold text-sm">{c.name}</span>
+                          {!c.enabled && <Badge tone="neutral">En pause</Badge>}
+                          {c.has_secret && (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-emerald-500">
+                              <KeyRound className="h-3 w-3" /> Jeton configuré
+                            </span>
+                          )}
+                        </div>
+                        {cfg.url && (
+                          <div className="text-xs font-mono text-zinc-500 truncate">{cfg.url}</div>
                         )}
                       </div>
-                      {cfg.url && (
-                        <div className="text-xs font-mono text-zinc-500 truncate">{cfg.url}</div>
-                      )}
-                      <div className="flex flex-wrap gap-1 pt-0.5">
-                        {(c.events || []).map((ev) => (
-                          <span
-                            key={ev}
-                            className="rounded bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-600 dark:text-zinc-400"
-                          >
-                            {EVENT_LABELS[ev] || ev}
-                          </span>
-                        ))}
+
+                      <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                        <Button
+                          size="sm"
+                          variant="default"
+                          disabled={testingId === c.id}
+                          onClick={() => handleTest(c)}
+                          title="Envoyer une notification de test"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          {testingId === c.id ? 'Test…' : 'Tester'}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="default"
+                          onClick={() => startEdit(c)}
+                          title="Modifier ce canal"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          Modifier
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => handleToggleEnabled(c)}
+                          title={c.enabled ? 'Mettre en pause' : 'Activer'}
+                        >
+                          {c.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="hover:text-red-500"
+                          title="Supprimer"
+                          onClick={async () => {
+                            await api.deleteChannel(c.id);
+                            if (editingId === c.id) resetForm();
+                            await load();
+                          }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <Button
-                        size="sm"
-                        variant="default"
-                        disabled={testingId === c.id}
-                        onClick={() => handleTest(c)}
-                        title="Envoyer une notification de test"
-                      >
-                        <Send className="h-3.5 w-3.5" />
-                        {testingId === c.id ? 'Test…' : 'Tester'}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => handleToggleEnabled(c)}
-                        title={c.enabled ? 'Mettre en pause' : 'Activer'}
-                      >
-                        {c.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => startEdit(c)} title="Modifier">
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="hover:text-red-500"
-                        title="Supprimer"
-                        onClick={async () => {
-                          await api.deleteChannel(c.id);
-                          if (editingId === c.id) resetForm();
-                          await load();
-                        }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                    {/* Événements cliquables avec sauvegarde instantanée */}
+                    <div className="flex flex-wrap gap-1.5">
+                      {EVENT_OPTIONS.map((opt) => {
+                        const on = activeEvs.includes(opt.key);
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => void handleToggleChannelEvent(c, opt.key)}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                              on
+                                ? 'border-violet-500/50 bg-violet-500/15 text-violet-600 dark:text-violet-300'
+                                : 'border-zinc-200 dark:border-zinc-800 bg-transparent text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300'
+                            }`}
+                            title={on ? `Désactiver : ${opt.label}` : `Activer : ${opt.label}`}
+                          >
+                            <span className={`h-1.5 w-1.5 rounded-full ${on ? 'bg-violet-500' : 'bg-zinc-400/50'}`} />
+                            {EVENT_LABELS[opt.key] || opt.label}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 );
