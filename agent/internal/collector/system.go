@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -97,9 +98,10 @@ func (s *SystemCollector) Collect(ctx context.Context) model.SystemMetrics {
 		out.UptimeSec = up
 	}
 
-	// Partitions physiques pertinentes (OS via /host/root + disques montés sous /host/srv, /host/mnt, /host/media)
+	// Partitions physiques pertinentes (OS + tous les disques montés via /host/root:ro,rslave)
 	seenDev := make(map[string]struct{})
 	seenMount := make(map[string]struct{})
+	hasHostRoot := isDir("/host/root")
 	var maxPct float64
 
 	if parts, err := disk.PartitionsWithContext(ctx, true); err == nil {
@@ -116,7 +118,8 @@ func (s *SystemCollector) Collect(ctx context.Context) model.SystemMetrics {
 			if _, ok := seenMount[displayMount]; ok {
 				continue
 			}
-			u, err := disk.UsageWithContext(ctx, p.Mountpoint)
+			statPath := resolveStatPath(p.Mountpoint, hasHostRoot)
+			u, err := disk.UsageWithContext(ctx, statPath)
 			if err != nil || u == nil || u.Total == 0 {
 				continue
 			}
@@ -124,9 +127,13 @@ func (s *SystemCollector) Collect(ctx context.Context) model.SystemMetrics {
 				seenDev[p.Device] = struct{}{}
 			}
 			seenMount[displayMount] = struct{}{}
+			fsType := p.Fstype
+			if fsType == "" {
+				fsType = u.Fstype
+			}
 			out.Disks = append(out.Disks, model.DiskStat{
 				Mount:   displayMount,
-				FS:      p.Fstype,
+				FS:      fsType,
 				Total:   u.Total,
 				Used:    u.Used,
 				UsedPct: u.UsedPercent,
@@ -138,19 +145,17 @@ func (s *SystemCollector) Collect(ctx context.Context) model.SystemMetrics {
 	}
 
 	// Garantie de détection du disque OS (/) monté sur /host/root dans Docker
-	if _, hasRoot := seenMount["/"]; !hasRoot {
-		if st, err := os.Stat("/host/root"); err == nil && st.IsDir() {
-			if u, err := disk.UsageWithContext(ctx, "/host/root"); err == nil && u != nil && u.Total > 0 {
-				out.Disks = append(out.Disks, model.DiskStat{
-					Mount:   "/",
-					FS:      u.Fstype,
-					Total:   u.Total,
-					Used:    u.Used,
-					UsedPct: u.UsedPercent,
-				})
-				if u.UsedPercent > maxPct {
-					maxPct = u.UsedPercent
-				}
+	if _, hasRoot := seenMount["/"]; !hasRoot && hasHostRoot {
+		if u, err := disk.UsageWithContext(ctx, "/host/root"); err == nil && u != nil && u.Total > 0 {
+			out.Disks = append(out.Disks, model.DiskStat{
+				Mount:   "/",
+				FS:      u.Fstype,
+				Total:   u.Total,
+				Used:    u.Used,
+				UsedPct: u.UsedPercent,
+			})
+			if u.UsedPercent > maxPct {
+				maxPct = u.UsedPercent
 			}
 		}
 	}
@@ -217,9 +222,35 @@ func (s *SystemCollector) Collect(ctx context.Context) model.SystemMetrics {
 	return out
 }
 
+func isDir(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.IsDir()
+}
+
+// resolveStatPath traduit un point de montage hôte (ex. "/" ou "/srv/disk1")
+// vers le chemin réellement accessible dans le conteneur ("/host/root" ou "/host/root/srv/disk1").
+func resolveStatPath(mount string, hasHostRoot bool) string {
+	if !hasHostRoot || strings.HasPrefix(mount, "/host/") || mount == "/host" {
+		return mount
+	}
+	candidate := filepath.Join("/host/root", mount)
+	if isDir(candidate) {
+		return candidate
+	}
+	// Compatibilité avec l'ancien montage dédié /host/srv, /host/mnt, /host/media
+	legacy := filepath.Join("/host", mount)
+	if isDir(legacy) {
+		return legacy
+	}
+	return mount
+}
+
 func normalizeMount(mount string) string {
 	if mount == "/host/root" {
 		return "/"
+	}
+	if strings.HasPrefix(mount, "/host/root/") {
+		return strings.TrimPrefix(mount, "/host/root")
 	}
 	for _, pfx := range []string{"/host/srv", "/host/mnt", "/host/media"} {
 		if mount == pfx || strings.HasPrefix(mount, pfx+"/") {
@@ -232,10 +263,16 @@ func normalizeMount(mount string) string {
 func shouldSkipFS(fsType, mount string) bool {
 	switch strings.ToLower(fsType) {
 	case "tmpfs", "devtmpfs", "proc", "sysfs", "cgroup", "cgroup2", "overlay", "squashfs",
-		"autofs", "mqueue", "hugetlbfs", "debugfs", "tracefs", "fusectl", "configfs", "pstore", "nsfs", "ramfs", "rpc_pipefs", "devpts", "securityfs":
+		"autofs", "mqueue", "hugetlbfs", "debugfs", "tracefs", "fusectl", "configfs", "pstore",
+		"nsfs", "ramfs", "rpc_pipefs", "devpts", "securityfs", "efivarfs", "binfmt_misc",
+		"fuse.lxcfs", "bpf", "selinuxfs":
 		return true
 	}
-	for _, pfx := range []string{"/proc", "/sys", "/dev", "/run", "/etc", "/var/lib/docker", "/host/proc", "/host/sys", "/host/var"} {
+	for _, pfx := range []string{
+		"/proc", "/sys", "/dev", "/run", "/etc",
+		"/var/lib/docker", "/var/lib/containerd", "/var/lib/kubelet", "/snap",
+		"/host/proc", "/host/sys", "/host/var",
+	} {
 		if mount == pfx || strings.HasPrefix(mount, pfx+"/") {
 			return true
 		}

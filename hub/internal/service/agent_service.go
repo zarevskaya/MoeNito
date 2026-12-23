@@ -124,7 +124,7 @@ func BuildAgentCompose(name, hubWSURL, token, version string) string {
 	}
 	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
 	if version == "" {
-		version = "0.2.2"
+		version = "0.2.3"
 	}
 	return fmt.Sprintf(`name: moenito-agent
 
@@ -146,11 +146,10 @@ services:
       # Pour utiliser docker-socket-proxy à la place du socket brut :
       # MOENITO_DOCKER_HOST: tcp://docker-socket-proxy:2375
     volumes:
-      - /:/host/root:ro
+      # Disque OS (/) + tous les disques montés sur l'hôte (/srv, /mnt, /media, /home…) :
+      - /:/host/root:ro,rslave
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
-      # Disques supplémentaires du serveur (ex. NAS / OpenMediaVault sous /srv) :
-      - /srv:/host/srv:ro,rslave
       # Détection lecture seule des mises à jour OS (Debian / Ubuntu / OMV) :
       - /var/lib/dpkg:/host/var/lib/dpkg:ro
       - /var/lib/apt/lists:/host/var/lib/apt/lists:ro

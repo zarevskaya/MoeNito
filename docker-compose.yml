@@ -2,7 +2,7 @@ name: moenito
 
 services:
   hub:
-    image: ghcr.io/zarevskaya/moenito-hub:${MOENITO_VERSION:-0.2.2}
+    image: ghcr.io/zarevskaya/moenito-hub:${MOENITO_VERSION:-0.2.3}
     # Pour construire localement : décommentez les lignes suivantes
     # build:
     #   context: .
@@ -36,7 +36,7 @@ services:
 
   agent:
     profiles: ["agent"]
-    image: ghcr.io/zarevskaya/moenito-agent:${MOENITO_VERSION:-0.2.2}
+    image: ghcr.io/zarevskaya/moenito-agent:${MOENITO_VERSION:-0.2.3}
     # Pour construire localement : décommentez les lignes suivantes
     # build:
     #   context: .
@@ -60,10 +60,9 @@ services:
       HOST_PROC: /host/proc
       HOST_SYS: /host/sys
     volumes:
-      - /:/host/root:ro
+      - /:/host/root:ro,rslave
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
-      - ${MOENITO_DISKS_PATH:-/srv}:/host/srv:ro,rslave
       - /var/lib/dpkg:/host/var/lib/dpkg:ro
       - /var/lib/apt/lists:/host/var/lib/apt/lists:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro

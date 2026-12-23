@@ -58,18 +58,25 @@ func NewDockerCollector(dockerHost string) *DockerCollector {
 	}
 }
 
-func (d *DockerCollector) Available(ctx context.Context) bool {
+func (d *DockerCollector) Check(ctx context.Context) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.baseURL+"/_ping", nil)
 	if err != nil {
-		return false
+		return err
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return false
+		return err
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)
-	return resp.StatusCode == http.StatusOK
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("docker _ping returned status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (d *DockerCollector) Available(ctx context.Context) bool {
+	return d.Check(ctx) == nil
 }
 
 type dockerContainerListItem struct {

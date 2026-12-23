@@ -72,9 +72,14 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 	conn.SetReadLimit(protocol.MaxMessageBytes)
 
 	caps := []string{"system"}
-	dockerOK := c.docker != nil && !c.cfg.DisableDocker && c.docker.Available(ctx)
-	if dockerOK {
-		caps = append(caps, "docker")
+	dockerOK := false
+	if c.docker != nil && !c.cfg.DisableDocker {
+		if err := c.docker.Check(ctx); err != nil {
+			c.log.Warn("docker collector unavailable", "host", c.cfg.DockerHost, "error", err)
+		} else {
+			dockerOK = true
+			caps = append(caps, "docker")
+		}
 	}
 	if c.exts != nil {
 		caps = append(caps, c.exts.Capabilities()...)
@@ -173,6 +178,8 @@ func (c *Client) pushMetrics(ctx context.Context, conn *websocket.Conn, dockerOK
 	if dockerOK {
 		if list, err := c.docker.Collect(collectCtx); err == nil {
 			payload.Containers = list
+		} else {
+			c.log.Warn("docker collect failed", "error", err)
 		}
 	}
 	if c.exts != nil {

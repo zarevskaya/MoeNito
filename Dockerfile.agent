@@ -8,7 +8,9 @@ COPY hub/go.mod hub/go.sum* ./hub/
 COPY agent/ ./agent/
 RUN cd agent && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/moenito-agent ./cmd/agent
 
-# Stage 2: Scratch / Distroless ultra-minimal (avec certificats CA pour WSS)
-FROM gcr.io/distroless/static-debian12:nonroot
+# Stage 2: Distroless ultra-minimal (avec certificats CA pour WSS)
+# Tourne en UID 0 dans le conteneur (avec cap_drop: ALL et read_only: true dans compose)
+# pour lire /var/run/docker.sock:ro, /host/proc/1/mountinfo et /host/root sans configuration GID par hôte.
+FROM gcr.io/distroless/static-debian12
 COPY --from=builder /out/moenito-agent /moenito-agent
 ENTRYPOINT ["/moenito-agent"]
