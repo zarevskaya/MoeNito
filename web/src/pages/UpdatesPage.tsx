@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Server,
   ShieldAlert,
+  Sparkles,
   Terminal,
   X,
 } from 'lucide-react';
@@ -37,7 +38,7 @@ export function UpdatesPage({
   onClearError: () => void;
   rebootingAgent: { id: string; name: string; sawOffline: boolean } | null;
   onClearRebooting: () => void;
-  onStartAction: (ag: Agent, action: 'os_check' | 'os_upgrade', openModal?: boolean) => void;
+  onStartAction: (ag: Agent, action: 'os_check' | 'os_upgrade' | 'os_autoremove', openModal?: boolean) => void;
   onCheckAll: () => void;
   onUpgradeAll: () => void;
   onRequestReboot: (ag: Agent) => void;
@@ -229,6 +230,18 @@ export function UpdatesPage({
                           <Download className="h-3.5 w-3.5" />
                           Mettre à jour
                         </Button>
+                        {upd && (upd.autoremovable || 0) > 0 && (
+                          <Button
+                            variant="default"
+                            size="sm"
+                            disabled={!online || isJobRunning}
+                            onClick={() => onStartAction(ag, 'os_autoremove', true)}
+                            title="Supprimer les anciens noyaux et dépendances inutilisées (apt autoremove)"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            Nettoyer ({upd.autoremovable})
+                          </Button>
+                        )}
                         <Button
                           variant={upd?.reboot_required ? 'danger' : 'ghost'}
                           size="sm"

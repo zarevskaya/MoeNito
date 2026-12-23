@@ -70,6 +70,7 @@ func NewRouter(d RouterDeps) http.Handler {
 			if d.OSUpdateH != nil {
 				priv.Post("/agents/{id}/os/check", d.OSUpdateH.Check)
 				priv.Post("/agents/{id}/os/upgrade", d.OSUpdateH.Upgrade)
+				priv.Post("/agents/{id}/os/autoremove", d.OSUpdateH.Autoremove)
 				priv.Post("/agents/{id}/os/reboot", d.OSUpdateH.Reboot)
 				priv.Get("/agents/{id}/os/jobs", d.OSUpdateH.ListJobs)
 			}

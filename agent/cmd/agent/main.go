@@ -30,8 +30,8 @@ func main() {
 	if !cfg.DisableDocker {
 		dockerCol = collector.NewDockerCollector(cfg.DockerHost)
 	}
-	osUpdates := collector.NewOSUpdatesCollector()
 	updater := collector.NewUpdaterClient(cfg.UpdaterSock)
+	osUpdates := collector.NewOSUpdatesCollector(updater)
 	extReg := collector.NewRegistry()
 	extReg.Register(osUpdates)
 

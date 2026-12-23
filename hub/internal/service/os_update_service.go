@@ -39,7 +39,7 @@ func NewOSUpdateService(jobs *repository.OSJobRepo, agents *repository.AgentRepo
 
 func (s *OSUpdateService) StartAction(ctx context.Context, agentID, action string) (*repository.OSUpdateJob, error) {
 	switch action {
-	case protocol.ActionOSCheck, protocol.ActionOSUpgrade, protocol.ActionOSReboot:
+	case protocol.ActionOSCheck, protocol.ActionOSUpgrade, protocol.ActionOSReboot, protocol.ActionOSAutoremove:
 	default:
 		return nil, errors.New("action OS non supportée")
 	}

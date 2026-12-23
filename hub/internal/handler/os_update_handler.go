@@ -29,6 +29,10 @@ func (h *OSUpdateHandler) Reboot(w http.ResponseWriter, r *http.Request) {
 	h.run(w, r, protocol.ActionOSReboot)
 }
 
+func (h *OSUpdateHandler) Autoremove(w http.ResponseWriter, r *http.Request) {
+	h.run(w, r, protocol.ActionOSAutoremove)
+}
+
 func (h *OSUpdateHandler) run(w http.ResponseWriter, r *http.Request, action string) {
 	agentID := chi.URLParam(r, "id")
 	job, err := h.svc.StartAction(r.Context(), agentID, action)
@@ -82,12 +86,14 @@ Aucune commande arbitraire ni shell=True.
 """
 import json
 import os
+import re
 import signal
 import socket
 import stat
 import subprocess
 import sys
 import threading
+import time
 
 SOCK_DIR = "/run/moenito"
 SOCK_PATH = "/run/moenito/updater.sock"
@@ -100,10 +106,68 @@ COMMANDS = {
         "-o", "Dpkg::Options::=--force-confdef",
         "-o", "Dpkg::Options::=--force-confold",
         "upgrade",
+        "--with-new-pkgs",
         "-y",
     ],
+    "autoremove": ["apt-get", "autoremove", "-y"],
     "reboot": ["systemctl", "reboot"],
 }
+
+def collect_apt_status():
+    env = os.environ.copy()
+    env["LANG"] = "C.UTF-8"
+    env["LC_ALL"] = "C.UTF-8"
+    proc = subprocess.run(
+        ["apt-get", "-s", "-o", "Debug::NoLocking=true", "upgrade", "--with-new-pkgs"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=20,
+        env=env,
+    )
+    pkgs = []
+    sec_count = 0
+    autoremovable = 0
+    in_autoremove = False
+    for line in proc.stdout.splitlines():
+        if line.startswith("Inst "):
+            in_autoremove = False
+            parts = line.split()
+            if len(parts) >= 2:
+                pkgs.append(parts[1])
+                if "security" in line.lower():
+                    sec_count += 1
+        elif "were automatically installed and are no longer required" in line:
+            in_autoremove = True
+        elif in_autoremove:
+            if line.startswith("  "):
+                autoremovable += len(line.strip().split())
+            else:
+                in_autoremove = False
+
+    pkgs = sorted(set(pkgs))
+    reboot_required = os.path.exists("/var/run/reboot-required") or os.path.exists("/run/reboot-required")
+    reboot_pkgs = []
+    for rp in ("/var/run/reboot-required.pkgs", "/run/reboot-required.pkgs"):
+        if os.path.exists(rp):
+            try:
+                with open(rp, "r", encoding="utf-8", errors="ignore") as f:
+                    reboot_pkgs = sorted(set(l.strip() for l in f if l.strip()))[:20]
+            except OSError:
+                pass
+            break
+
+    return {
+        "available": len(pkgs),
+        "security": sec_count,
+        "autoremovable": autoremovable,
+        "reboot_required": reboot_required,
+        "reboot_packages": reboot_pkgs,
+        "manager": "apt",
+        "checked_at": int(time.time()),
+        "packages": pkgs[:30],
+    }
 
 def send_msg(conn, obj):
     try:
@@ -127,6 +191,13 @@ def handle_client(conn):
 
     if action == "ping":
         send_msg(conn, {"type": "pong", "ok": True})
+        return
+
+    if action == "status":
+        try:
+            send_msg(conn, {"type": "status", "ok": True, "info": collect_apt_status()})
+        except Exception as exc:
+            send_msg(conn, {"type": "status", "ok": False, "error": str(exc)})
         return
 
     if action not in COMMANDS:

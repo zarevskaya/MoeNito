@@ -26,9 +26,10 @@ const (
 )
 
 const (
-	ActionOSCheck   = "os_check"
-	ActionOSUpgrade = "os_upgrade"
-	ActionOSReboot  = "os_reboot"
+	ActionOSCheck      = "os_check"
+	ActionOSUpgrade    = "os_upgrade"
+	ActionOSReboot     = "os_reboot"
+	ActionOSAutoremove = "os_autoremove"
 )
 
 // Envelope est le format générique versionné échangé sur WSS entre Agent et Hub.

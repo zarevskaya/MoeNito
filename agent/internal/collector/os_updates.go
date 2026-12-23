@@ -17,6 +17,7 @@ import (
 type OSUpdatesInfo struct {
 	Available      int      `json:"available"`
 	Security       int      `json:"security"`
+	Autoremovable  int      `json:"autoremovable,omitempty"`
 	RebootRequired bool     `json:"reboot_required"`
 	RebootPackages []string `json:"reboot_packages,omitempty"`
 	Manager        string   `json:"manager"`
@@ -24,17 +25,18 @@ type OSUpdatesInfo struct {
 	Packages       []string `json:"packages,omitempty"`
 }
 
-// OSUpdatesCollector inspecte les métadonnées APT/dpkg de l'hôte en lecture seule (aucun binaire externe requis,
-// compatible image distroless + read_only: true). Cache 15 minutes.
+// OSUpdatesCollector interroge en priorité moenito-updater (simulation exacte APT respectant
+// pinning, backports et holds), puis retombe en lecture seule dpkg/apt/lists si absent.
 type OSUpdatesCollector struct {
 	mu       sync.Mutex
+	updater  *UpdaterClient
 	cached   *OSUpdatesInfo
 	cachedAt time.Time
 	ttl      time.Duration
 }
 
-func NewOSUpdatesCollector() *OSUpdatesCollector {
-	return &OSUpdatesCollector{ttl: 15 * time.Minute}
+func NewOSUpdatesCollector(updater *UpdaterClient) *OSUpdatesCollector {
+	return &OSUpdatesCollector{updater: updater, ttl: 15 * time.Minute}
 }
 
 func (c *OSUpdatesCollector) Name() string { return "os_updates" }
@@ -46,7 +48,7 @@ func (c *OSUpdatesCollector) InvalidateCache() {
 	c.mu.Unlock()
 }
 
-func (c *OSUpdatesCollector) Collect(_ context.Context) (json.RawMessage, error) {
+func (c *OSUpdatesCollector) Collect(ctx context.Context) (json.RawMessage, error) {
 	c.mu.Lock()
 	if c.cached != nil && time.Since(c.cachedAt) < c.ttl {
 		out := c.cached
@@ -55,7 +57,15 @@ func (c *OSUpdatesCollector) Collect(_ context.Context) (json.RawMessage, error)
 	}
 	c.mu.Unlock()
 
-	info := detectOSUpdates()
+	var info *OSUpdatesInfo
+	if c.updater != nil {
+		if live, err := c.updater.Status(ctx); err == nil && live != nil {
+			info = live
+		}
+	}
+	if info == nil {
+		info = detectOSUpdates()
+	}
 	if info == nil {
 		return nil, nil
 	}
@@ -149,6 +159,10 @@ func checkAptLists(dpkgPath, aptListsDir string, reboot bool) *OSUpdatesInfo {
 
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), "_Packages") {
+			continue
+		}
+		// Les dépôts *-backports ont une priorité APT 100 sur Debian/OMV : jamais installés par apt upgrade.
+		if strings.Contains(strings.ToLower(e.Name()), "backports") {
 			continue
 		}
 		scannedFiles++

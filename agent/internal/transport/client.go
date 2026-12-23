@@ -232,6 +232,8 @@ func (c *Client) handleCommand(ctx context.Context, cmd protocol.CommandPayload,
 		action = "upgrade"
 	case protocol.ActionOSReboot:
 		action = "reboot"
+	case protocol.ActionOSAutoremove:
+		action = "autoremove"
 	default:
 		sendResult("error", "action non supportée", nil)
 		return

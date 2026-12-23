@@ -7,7 +7,7 @@ export interface ActiveOSJobState {
   jobId: string;
   agentId: string;
   agentName: string;
-  action: 'os_check' | 'os_upgrade' | 'os_reboot';
+  action: 'os_check' | 'os_upgrade' | 'os_reboot' | 'os_autoremove';
   status: 'running' | 'ok' | 'error';
   lines: string[];
   error?: string;
@@ -47,7 +47,9 @@ export function OSJobModal({
                 ? 'Vérification des mises à jour'
                 : job.action === 'os_upgrade'
                   ? 'Mise à jour du système'
-                  : 'Redémarrage du serveur'}{' '}
+                  : job.action === 'os_autoremove'
+                    ? 'Nettoyage des paquets obsolètes'
+                    : 'Redémarrage du serveur'}{' '}
               · {job.agentName}
             </h3>
           </div>
@@ -81,7 +83,9 @@ export function OSJobModal({
                 ? job.osUpdates && job.osUpdates.available > 0
                   ? `Vérification terminée : ${job.osUpdates.available} paquet${job.osUpdates.available > 1 ? 's' : ''} disponible${job.osUpdates.available > 1 ? 's' : ''}.`
                   : 'Vérification terminée : le système est à jour.'
-                : 'Mise à jour système terminée avec succès.'}
+                : job.action === 'os_autoremove'
+                  ? 'Nettoyage (apt autoremove) terminé avec succès.'
+                  : 'Mise à jour système terminée avec succès.'}
             </span>
           </div>
         )}

@@ -172,7 +172,7 @@ export function App() {
   }, [jobsByAgent, loadAgents]);
 
   const startOSAction = useCallback(
-    async (ag: Agent, action: 'os_check' | 'os_upgrade' | 'os_reboot', openModal = true) => {
+    async (ag: Agent, action: 'os_check' | 'os_upgrade' | 'os_reboot' | 'os_autoremove', openModal = true) => {
       setOSError('');
       try {
         const res =
@@ -180,7 +180,9 @@ export function App() {
             ? await api.osCheck(ag.id)
             : action === 'os_upgrade'
               ? await api.osUpgrade(ag.id)
-              : await api.osReboot(ag.id);
+              : action === 'os_autoremove'
+                ? await api.osAutoremove(ag.id)
+                : await api.osReboot(ag.id);
 
         setJobsByAgent((prev) => ({
           ...prev,
