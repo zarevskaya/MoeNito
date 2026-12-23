@@ -30,6 +30,20 @@ Système de monitoring serveur auto-hébergé léger, mono-utilisateur, composé
    docker compose --profile agent pull && docker compose --profile agent up -d
    ```
 
+## Déployer un Agent sur un serveur externe (VPS, NAS, Raspberry Pi…)
+
+Tout est généré automatiquement depuis l’interface web du Hub — vous n’avez rien à cloner :
+
+1. Dans MoeNito, ouvrez l’onglet **Nœuds**, saisissez le nom du serveur (ex. `VPS-Prod`) et cliquez sur **Générer un agent**.
+2. Cliquez sur **Copier `docker-compose.yml`** : le fichier est déjà pré-rempli avec l’adresse de votre Hub (`MOENITO_HUB_URL`) et le token unique (`MOENITO_AGENT_TOKEN`, affiché une seule fois et stocké haché côté Hub).
+3. Sur le serveur externe, créez un dossier, collez le contenu copié, puis démarrez l’agent :
+   ```bash
+   mkdir -p moenito-agent && cd moenito-agent
+   nano docker-compose.yml   # collez le docker-compose.yml copié depuis MoeNito
+   docker compose pull && docker compose up -d
+   ```
+4. **Aucun port entrant n’est à ouvrir** sur le serveur surveillé : l’agent établit une connexion WebSocket sortante vers le Hub et apparaît **En ligne** sur le tableau de bord en quelques secondes.
+
 ## Utilisation sécurisée avec `docker-socket-proxy` (recommandé)
 
 Monter `/var/run/docker.sock` directement dans un conteneur donne un accès complet à l’API Docker (même avec `:ro`, un client peut quand même envoyer des requêtes `POST`).  
