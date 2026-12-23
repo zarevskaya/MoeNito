@@ -3,11 +3,10 @@ name: moenito-agent
 services:
   agent:
     image: ghcr.io/zarevskaya/moenito-agent:${MOENITO_VERSION:-0.1.0}
-    build:
-      context: .
-      dockerfile: Dockerfile.agent
-      args:
-        VERSION: ${MOENITO_VERSION:-0.1.0}
+    # Pour construire localement : décommentez les lignes suivantes
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile.agent
     container_name: moenito-agent
     restart: unless-stopped
     read_only: true
