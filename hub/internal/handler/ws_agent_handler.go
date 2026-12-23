@@ -4,23 +4,27 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
 
 	"moenito/hub/internal/config"
+	"moenito/hub/internal/hubstate"
 	"moenito/hub/internal/service"
 	"moenito/shared/protocol"
 )
 
 type WSAgentHandler struct {
 	ingest *service.IngestService
+	osUpd  *service.OSUpdateService
+	state  *hubstate.Registry
 	cfg    *config.Config
 	log    *slog.Logger
 }
 
-func NewWSAgentHandler(ingest *service.IngestService, cfg *config.Config, log *slog.Logger) *WSAgentHandler {
-	return &WSAgentHandler{ingest: ingest, cfg: cfg, log: log}
+func NewWSAgentHandler(ingest *service.IngestService, osUpd *service.OSUpdateService, state *hubstate.Registry, cfg *config.Config, log *slog.Logger) *WSAgentHandler {
+	return &WSAgentHandler{ingest: ingest, osUpd: osUpd, state: state, cfg: cfg, log: log}
 }
 
 var wsUpgrader = websocket.Upgrader{
@@ -62,16 +66,26 @@ func (h *WSAgentHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 	defer h.ingest.MarkOffline(r.Context(), *ag)
 
+	var writeMu sync.Mutex
+	sendRaw := func(raw []byte) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		return conn.WriteMessage(websocket.TextMessage, raw)
+	}
+
 	ackRaw, _ := protocol.EncodeEnvelope(protocol.TypeHelloAck, time.Now().Unix(), protocol.HelloAckPayload{
 		AgentID:         ag.ID,
 		Name:            ag.Name,
 		PushIntervalSec: h.cfg.PushIntervalSec,
 		ServerTime:      time.Now().Unix(),
 	})
-	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	if err := conn.WriteMessage(websocket.TextMessage, ackRaw); err != nil {
+	if err := sendRaw(ackRaw); err != nil {
 		return
 	}
+
+	h.state.RegisterSender(ag.ID, sendRaw)
+	defer h.state.UnregisterSender(ag.ID)
 
 	h.log.Info("agent connected", "agent_id", ag.ID, "name", ag.Name, "hostname", ag.Hostname)
 
@@ -99,6 +113,20 @@ func (h *WSAgentHandler) Handle(w http.ResponseWriter, r *http.Request) {
 			}
 			if err := h.ingest.HandleMetrics(r.Context(), *ag, msg.TS, &mp); err != nil {
 				h.log.Warn("ingest metrics failed", "agent_id", ag.ID, "error", err)
+			}
+		case protocol.TypeCommandLog:
+			if h.osUpd != nil {
+				var lp protocol.CommandLogPayload
+				if err := json.Unmarshal(msg.Payload, &lp); err == nil {
+					h.osUpd.HandleCommandLog(r.Context(), ag.ID, &lp)
+				}
+			}
+		case protocol.TypeCommandResult:
+			if h.osUpd != nil {
+				var rp protocol.CommandResultPayload
+				if err := json.Unmarshal(msg.Payload, &rp); err == nil {
+					h.osUpd.HandleCommandResult(r.Context(), ag.ID, &rp)
+				}
 			}
 		case protocol.TypeHeartbeat:
 			// Le deadline a déjà été rafraîchi

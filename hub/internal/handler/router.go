@@ -18,7 +18,8 @@ type RouterDeps struct {
 	AuthSvc  *service.AuthService
 	AuthH    *AuthHandler
 	AgentH   *AgentHandler
-	AlertH   *AlertHandler
+	AlertH    *AlertHandler
+	OSUpdateH *OSUpdateHandler
 	SettingsH *SettingsHandler
 	WSAgentH *WSAgentHandler
 	WebFS    fs.FS
@@ -34,6 +35,11 @@ func NewRouter(d RouterDeps) http.Handler {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
+
+	// Script d'installation autonome du micro-service systemd moenito-updater
+	if d.OSUpdateH != nil {
+		r.Get("/install-updater.sh", d.OSUpdateH.InstallScript)
+	}
 
 	// Endpoint WebSocket dédié aux agents (authentifié par token dans le handshake hello)
 	r.Get("/ws/agent", d.WSAgentH.Handle)
@@ -61,6 +67,12 @@ func NewRouter(d RouterDeps) http.Handler {
 			priv.Delete("/agents/{id}", d.AgentH.Delete)
 			priv.Get("/agents/{id}/metrics", d.AgentH.Metrics)
 			priv.Get("/agents/{id}/containers", d.AgentH.Containers)
+			if d.OSUpdateH != nil {
+				priv.Post("/agents/{id}/os/check", d.OSUpdateH.Check)
+				priv.Post("/agents/{id}/os/upgrade", d.OSUpdateH.Upgrade)
+				priv.Post("/agents/{id}/os/reboot", d.OSUpdateH.Reboot)
+				priv.Get("/agents/{id}/os/jobs", d.OSUpdateH.ListJobs)
+			}
 
 			priv.Get("/alerts/rules", d.AlertH.ListRules)
 			priv.Post("/alerts/rules", d.AlertH.CreateRule)

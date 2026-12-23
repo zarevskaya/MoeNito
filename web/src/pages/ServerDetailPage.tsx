@@ -12,7 +12,15 @@ const RANGES = [
   { key: '30d', label: '30j' },
 ];
 
-export function ServerDetailPage({ agent, onBack }: { agent: Agent; onBack: () => void }) {
+export function ServerDetailPage({
+  agent,
+  onBack,
+  onOpenUpdates,
+}: {
+  agent: Agent;
+  onBack: () => void;
+  onOpenUpdates?: () => void;
+}) {
   const [range, setRange] = useState('1h');
   const [points, setPoints] = useState<MetricPoint[]>([]);
   const [containers, setContainers] = useState<ContainerStat[]>([]);
@@ -107,8 +115,21 @@ export function ServerDetailPage({ agent, onBack }: { agent: Agent; onBack: () =
               {agent.extensions.os_updates.reboot_required && (
                 <Badge tone="err">Redémarrage requis</Badge>
               )}
+              {onOpenUpdates && (
+                <Button variant="default" size="sm" onClick={onOpenUpdates}>
+                  Gérer
+                </Button>
+              )}
             </div>
           </div>
+          {agent.extensions.os_updates.reboot_required &&
+            agent.extensions.os_updates.reboot_packages &&
+            agent.extensions.os_updates.reboot_packages.length > 0 && (
+              <div className="text-xs text-amber-500">
+                Redémarrage demandé par :{' '}
+                <span className="font-mono">{agent.extensions.os_updates.reboot_packages.join(', ')}</span>
+              </div>
+            )}
           {agent.extensions.os_updates.packages && agent.extensions.os_updates.packages.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {agent.extensions.os_updates.packages.map((pkg) => (

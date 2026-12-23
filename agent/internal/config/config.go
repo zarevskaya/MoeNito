@@ -15,6 +15,7 @@ type Config struct {
 	DockerHost    string
 	DisableDocker bool
 	Hostname      string
+	UpdaterSock   string
 }
 
 func Load() (*Config, error) {
@@ -50,6 +51,11 @@ func Load() (*Config, error) {
 		hostname, _ = os.Hostname()
 	}
 
+	updaterSock := strings.TrimSpace(os.Getenv("MOENITO_UPDATER_SOCK"))
+	if updaterSock == "" {
+		updaterSock = "/run/moenito/updater.sock"
+	}
+
 	return &Config{
 		HubURL:        hubURL,
 		Token:         token,
@@ -57,5 +63,6 @@ func Load() (*Config, error) {
 		DockerHost:    dockerHost,
 		DisableDocker: disableDocker,
 		Hostname:      hostname,
+		UpdaterSock:   updaterSock,
 	}, nil
 }

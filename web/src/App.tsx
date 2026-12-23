@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type Agent, type AuthStatus } from './lib/api';
-import { useLiveStream, type LiveMetricsEvent } from './lib/sse';
+import { useLiveStream, type LiveMetricsEvent, type OSJobLogEvent, type OSJobResultEvent } from './lib/sse';
 import { AppShell, type NavKey } from './components/layout/AppShell';
 import { AuthPage } from './pages/AuthPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { ServerDetailPage } from './pages/ServerDetailPage';
+import { UpdatesPage, type ActiveOSJobState } from './pages/UpdatesPage';
 import { NodesPage } from './pages/NodesPage';
 import { AlertsPage } from './pages/AlertsPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -15,6 +16,7 @@ export function App() {
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [firingCount, setFiringCount] = useState(0);
+  const [activeOSJob, setActiveOSJob] = useState<ActiveOSJobState | null>(null);
   const [dark, setDark] = useState(() => {
     const saved = localStorage.getItem('moenito.theme');
     return saved ? saved === 'dark' : true;
@@ -84,7 +86,30 @@ export function App() {
     );
   }, []);
 
-  useLiveStream(!!auth?.authenticated, onMetrics, onStatus);
+  const onOSJobLog = useCallback((ev: OSJobLogEvent) => {
+    setActiveOSJob((prev) =>
+      prev && prev.jobId === ev.job_id ? { ...prev, lines: [...prev.lines, ev.line] } : prev,
+    );
+  }, []);
+
+  const onOSJobResult = useCallback((ev: OSJobResultEvent) => {
+    setActiveOSJob((prev) =>
+      prev && prev.jobId === ev.job_id
+        ? { ...prev, status: ev.status, error: ev.error, osUpdates: ev.os_updates }
+        : prev,
+    );
+    if (ev.os_updates) {
+      setAgents((prev) =>
+        prev.map((a) =>
+          a.id === ev.agent_id
+            ? { ...a, extensions: { ...(a.extensions || {}), os_updates: ev.os_updates } }
+            : a,
+        ),
+      );
+    }
+  }, []);
+
+  useLiveStream(!!auth?.authenticated, onMetrics, onStatus, onOSJobLog, onOSJobResult);
 
   if (!auth) {
     return (
@@ -99,6 +124,9 @@ export function App() {
   }
 
   const selectedAgent = selectedAgentId ? agents.find((a) => a.id === selectedAgentId) ?? null : null;
+  const updatesCount = agents.filter(
+    (a) => (a.extensions?.os_updates?.available || 0) > 0 || a.extensions?.os_updates?.reboot_required,
+  ).length;
 
   return (
     <AppShell
@@ -116,14 +144,29 @@ export function App() {
       }}
       version={auth.version || '0.1.0'}
       firingCount={firingCount}
+      updatesCount={updatesCount}
     >
       {selectedAgent ? (
-        <ServerDetailPage agent={selectedAgent} onBack={() => setSelectedAgentId(null)} />
+        <ServerDetailPage
+          agent={selectedAgent}
+          onBack={() => setSelectedAgentId(null)}
+          onOpenUpdates={() => {
+            setSelectedAgentId(null);
+            setNav('updates');
+          }}
+        />
       ) : nav === 'dashboard' ? (
         <DashboardPage
           agents={agents}
           onSelectAgent={(id) => setSelectedAgentId(id)}
           onAddNode={() => setNav('nodes')}
+        />
+      ) : nav === 'updates' ? (
+        <UpdatesPage
+          agents={agents}
+          activeJob={activeOSJob}
+          onStartJob={(j) => setActiveOSJob(j)}
+          onCloseJob={() => setActiveOSJob(null)}
         />
       ) : nav === 'nodes' ? (
         <NodesPage agents={agents} onChanged={loadAgents} />

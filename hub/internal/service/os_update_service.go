@@ -1,0 +1,167 @@
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"sync"
+	"time"
+
+	"moenito/hub/internal/hubstate"
+	"moenito/hub/internal/repository"
+	"moenito/shared/protocol"
+)
+
+type OSUpdateService struct {
+	jobs   *repository.OSJobRepo
+	agents *repository.AgentRepo
+	state  *hubstate.Registry
+
+	mu      sync.Mutex
+	running map[string]string // agentID -> jobID
+}
+
+func NewOSUpdateService(jobs *repository.OSJobRepo, agents *repository.AgentRepo, state *hubstate.Registry) *OSUpdateService {
+	return &OSUpdateService{
+		jobs:    jobs,
+		agents:  agents,
+		state:   state,
+		running: make(map[string]string),
+	}
+}
+
+func (s *OSUpdateService) StartAction(ctx context.Context, agentID, action string) (*repository.OSUpdateJob, error) {
+	switch action {
+	case protocol.ActionOSCheck, protocol.ActionOSUpgrade, protocol.ActionOSReboot:
+	default:
+		return nil, errors.New("action OS non supportée")
+	}
+
+	ag, err := s.agents.GetByID(ctx, agentID)
+	if err != nil || ag == nil {
+		return nil, errors.New("serveur introuvable")
+	}
+	if !s.state.IsOnline(agentID) {
+		return nil, errors.New("ce serveur est hors ligne")
+	}
+
+	hasCap := false
+	for _, c := range ag.Capabilities {
+		if c == "os_upgrade" {
+			hasCap = true
+			break
+		}
+	}
+	if !hasCap {
+		return nil, errors.New("le service moenito-updater n'est pas installé sur ce serveur")
+	}
+
+	s.mu.Lock()
+	if cur, busy := s.running[agentID]; busy && cur != "" {
+		s.mu.Unlock()
+		return nil, errors.New("une opération système est déjà en cours sur ce serveur")
+	}
+	idBytes := make([]byte, 8)
+	_, _ = rand.Read(idBytes)
+	jobID := hex.EncodeToString(idBytes)
+	s.running[agentID] = jobID
+	s.mu.Unlock()
+
+	job := repository.OSUpdateJob{
+		ID:        jobID,
+		AgentID:   agentID,
+		Action:    action,
+		Status:    "running",
+		StartedAt: time.Now().Unix(),
+	}
+	if err := s.jobs.Create(ctx, job); err != nil {
+		s.clearRunning(agentID, jobID)
+		return nil, err
+	}
+
+	raw, err := protocol.EncodeEnvelope(protocol.TypeCommand, time.Now().Unix(), protocol.CommandPayload{
+		JobID:  jobID,
+		Action: action,
+	})
+	if err != nil {
+		s.clearRunning(agentID, jobID)
+		_ = s.jobs.Finish(ctx, jobID, "error", err.Error())
+		return nil, err
+	}
+
+	sent, err := s.state.SendToAgent(agentID, raw)
+	if !sent || err != nil {
+		s.clearRunning(agentID, jobID)
+		msg := "agent non connecté"
+		if err != nil {
+			msg = err.Error()
+		}
+		_ = s.jobs.Finish(ctx, jobID, "error", msg)
+		return nil, errors.New(msg)
+	}
+
+	// Pour un reboot, la connexion WS va couper très vite : libère le verrou après 10s
+	if action == protocol.ActionOSReboot {
+		go func() {
+			time.Sleep(10 * time.Second)
+			s.clearRunning(agentID, jobID)
+		}()
+	}
+
+	return &job, nil
+}
+
+func (s *OSUpdateService) HandleCommandLog(ctx context.Context, agentID string, p *protocol.CommandLogPayload) {
+	if p == nil || p.JobID == "" {
+		return
+	}
+	_ = s.jobs.AppendLog(ctx, p.JobID, p.Line)
+	s.state.Broadcast("os_job_log", map[string]any{
+		"agent_id": agentID,
+		"job_id":   p.JobID,
+		"line":     p.Line,
+		"ts":       time.Now().Unix(),
+	})
+}
+
+func (s *OSUpdateService) HandleCommandResult(ctx context.Context, agentID string, p *protocol.CommandResultPayload) {
+	if p == nil || p.JobID == "" {
+		return
+	}
+	s.clearRunning(agentID, p.JobID)
+	status := p.Status
+	if status != "ok" {
+		status = "error"
+	}
+	_ = s.jobs.Finish(ctx, p.JobID, status, p.Error)
+	if len(p.OSUpdates) > 0 {
+		s.state.SetExtension(agentID, "os_updates", p.OSUpdates)
+	}
+	var parsedOS json.RawMessage
+	if len(p.OSUpdates) > 0 {
+		parsedOS = p.OSUpdates
+	}
+	s.state.Broadcast("os_job_result", map[string]any{
+		"agent_id":    agentID,
+		"job_id":      p.JobID,
+		"status":      status,
+		"error":       p.Error,
+		"duration_ms": p.DurationMs,
+		"os_updates":  parsedOS,
+		"ts":          time.Now().Unix(),
+	})
+}
+
+func (s *OSUpdateService) ListJobs(ctx context.Context, agentID string) ([]repository.OSUpdateJob, error) {
+	return s.jobs.ListByAgent(ctx, agentID, 20)
+}
+
+func (s *OSUpdateService) clearRunning(agentID, jobID string) {
+	s.mu.Lock()
+	if s.running[agentID] == jobID {
+		delete(s.running, agentID)
+	}
+	s.mu.Unlock()
+}

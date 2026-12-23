@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -16,22 +17,35 @@ import (
 )
 
 type Client struct {
-	cfg     *config.Config
-	version string
-	sys     *collector.SystemCollector
-	docker  *collector.DockerCollector
-	exts    *collector.Registry
-	log     *slog.Logger
+	cfg       *config.Config
+	version   string
+	sys       *collector.SystemCollector
+	docker    *collector.DockerCollector
+	exts      *collector.Registry
+	osUpdates *collector.OSUpdatesCollector
+	updater   *collector.UpdaterClient
+	log       *slog.Logger
 }
 
-func NewClient(cfg *config.Config, version string, sys *collector.SystemCollector, docker *collector.DockerCollector, exts *collector.Registry, log *slog.Logger) *Client {
+func NewClient(
+	cfg *config.Config,
+	version string,
+	sys *collector.SystemCollector,
+	docker *collector.DockerCollector,
+	exts *collector.Registry,
+	osUpdates *collector.OSUpdatesCollector,
+	updater *collector.UpdaterClient,
+	log *slog.Logger,
+) *Client {
 	return &Client{
-		cfg:     cfg,
-		version: version,
-		sys:     sys,
-		docker:  docker,
-		exts:    exts,
-		log:     log,
+		cfg:       cfg,
+		version:   version,
+		sys:       sys,
+		docker:    docker,
+		exts:      exts,
+		osUpdates: osUpdates,
+		updater:   updater,
+		log:       log,
 	}
 }
 
@@ -71,6 +85,14 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 	defer conn.Close()
 	conn.SetReadLimit(protocol.MaxMessageBytes)
 
+	var writeMu sync.Mutex
+	writeRaw := func(raw []byte) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		return conn.WriteMessage(websocket.TextMessage, raw)
+	}
+
 	caps := []string{"system"}
 	dockerOK := false
 	if c.docker != nil && !c.cfg.DisableDocker {
@@ -83,6 +105,10 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 	}
 	if c.exts != nil {
 		caps = append(caps, c.exts.Capabilities()...)
+	}
+	updaterOK := c.updater != nil && c.updater.Available(ctx)
+	if updaterOK {
+		caps = append(caps, "os_upgrade")
 	}
 
 	meta := c.sys.HostInfo(ctx, c.cfg.Hostname)
@@ -101,8 +127,7 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	if err := conn.WriteMessage(websocket.TextMessage, rawHello); err != nil {
+	if err := writeRaw(rawHello); err != nil {
 		return fmt.Errorf("send hello: %w", err)
 	}
 
@@ -132,22 +157,36 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 	if ack.PushIntervalSec >= 2 && ack.PushIntervalSec <= 300 {
 		interval = time.Duration(ack.PushIntervalSec) * time.Second
 	}
-	c.log.Info("connected to hub", "agent_id", ack.AgentID, "name", ack.Name, "interval", interval.String(), "docker", dockerOK)
+	c.log.Info("connected to hub", "agent_id", ack.AgentID, "name", ack.Name, "interval", interval.String(), "docker", dockerOK, "os_upgrade", updaterOK)
 
-	// Reader goroutine pour détecter la fermeture et répondre aux pings
+	connCtx, cancelConn := context.WithCancel(ctx)
+	defer cancelConn()
+
+	// Reader goroutine : reçoit les commandes du Hub et détecte la fermeture
 	readErr := make(chan error, 1)
 	go func() {
 		_ = conn.SetReadDeadline(time.Time{})
 		for {
-			if _, _, err := conn.ReadMessage(); err != nil {
+			_, msgBytes, err := conn.ReadMessage()
+			if err != nil {
 				readErr <- err
 				return
+			}
+			var msg protocol.Envelope
+			if err := json.Unmarshal(msgBytes, &msg); err != nil {
+				continue
+			}
+			if msg.Type == protocol.TypeCommand {
+				var cmd protocol.CommandPayload
+				if err := json.Unmarshal(msg.Payload, &cmd); err == nil && cmd.JobID != "" {
+					go c.handleCommand(connCtx, cmd, writeRaw)
+				}
 			}
 		}
 	}()
 
 	// Envoi immédiat au démarrage puis toutes les `interval`
-	if err := c.pushMetrics(ctx, conn, dockerOK); err != nil {
+	if err := c.pushMetrics(connCtx, writeRaw, dockerOK); err != nil {
 		return err
 	}
 	ticker := time.NewTicker(interval)
@@ -156,19 +195,88 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
+			writeMu.Lock()
 			_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "shutdown"), time.Now().Add(2*time.Second))
+			writeMu.Unlock()
 			return ctx.Err()
 		case err := <-readErr:
 			return err
 		case <-ticker.C:
-			if err := c.pushMetrics(ctx, conn, dockerOK); err != nil {
+			if err := c.pushMetrics(connCtx, writeRaw, dockerOK); err != nil {
 				return err
 			}
 		}
 	}
 }
 
-func (c *Client) pushMetrics(ctx context.Context, conn *websocket.Conn, dockerOK bool) error {
+func (c *Client) handleCommand(ctx context.Context, cmd protocol.CommandPayload, writeRaw func([]byte) error) {
+	start := time.Now()
+	sendResult := func(status, errMsg string, osUpd json.RawMessage) {
+		raw, err := protocol.EncodeEnvelope(protocol.TypeCommandResult, time.Now().Unix(), protocol.CommandResultPayload{
+			JobID:      cmd.JobID,
+			Status:     status,
+			Error:      errMsg,
+			DurationMs: time.Since(start).Milliseconds(),
+			OSUpdates:  osUpd,
+		})
+		if err == nil {
+			_ = writeRaw(raw)
+		}
+	}
+
+	var action string
+	switch cmd.Action {
+	case protocol.ActionOSCheck:
+		action = "check"
+	case protocol.ActionOSUpgrade:
+		action = "upgrade"
+	case protocol.ActionOSReboot:
+		action = "reboot"
+	default:
+		sendResult("error", "action non supportée", nil)
+		return
+	}
+
+	if c.updater == nil {
+		sendResult("error", "moenito-updater non configuré sur cet agent", nil)
+		return
+	}
+
+	timeout := 20 * time.Minute
+	if action == "check" {
+		timeout = 3 * time.Minute
+	} else if action == "reboot" {
+		timeout = 30 * time.Second
+	}
+	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	err := c.updater.Run(cmdCtx, action, func(line string) {
+		raw, encErr := protocol.EncodeEnvelope(protocol.TypeCommandLog, time.Now().Unix(), protocol.CommandLogPayload{
+			JobID: cmd.JobID,
+			Line:  line,
+		})
+		if encErr == nil {
+			_ = writeRaw(raw)
+		}
+	})
+
+	var freshOS json.RawMessage
+	if c.osUpdates != nil && action != "reboot" {
+		c.osUpdates.InvalidateCache()
+		if raw, colErr := c.osUpdates.Collect(ctx); colErr == nil {
+			freshOS = raw
+		}
+	}
+
+	if err != nil {
+		sendResult("error", err.Error(), freshOS)
+		return
+	}
+	sendResult("ok", "", freshOS)
+}
+
+func (c *Client) pushMetrics(ctx context.Context, writeRaw func([]byte) error, dockerOK bool) error {
 	collectCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 
@@ -190,6 +298,5 @@ func (c *Client) pushMetrics(ctx context.Context, conn *websocket.Conn, dockerOK
 	if err != nil {
 		return err
 	}
-	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	return conn.WriteMessage(websocket.TextMessage, raw)
+	return writeRaw(raw)
 }

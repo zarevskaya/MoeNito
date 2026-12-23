@@ -22,6 +22,7 @@ type Registry struct {
 	latest     map[string]*model.SystemMetrics
 	extensions map[string]map[string]json.RawMessage
 	online     map[string]bool
+	senders    map[string]func([]byte) error
 	subs       map[chan []byte]struct{}
 }
 
@@ -30,8 +31,55 @@ func NewRegistry() *Registry {
 		latest:     make(map[string]*model.SystemMetrics),
 		extensions: make(map[string]map[string]json.RawMessage),
 		online:     make(map[string]bool),
+		senders:    make(map[string]func([]byte) error),
 		subs:       make(map[chan []byte]struct{}),
 	}
+}
+
+func (r *Registry) RegisterSender(agentID string, fn func([]byte) error) {
+	r.mu.Lock()
+	r.senders[agentID] = fn
+	r.mu.Unlock()
+}
+
+func (r *Registry) UnregisterSender(agentID string) {
+	r.mu.Lock()
+	delete(r.senders, agentID)
+	r.mu.Unlock()
+}
+
+func (r *Registry) SendToAgent(agentID string, raw []byte) (bool, error) {
+	r.mu.RLock()
+	fn, ok := r.senders[agentID]
+	r.mu.RUnlock()
+	if !ok {
+		return false, nil
+	}
+	return true, fn(raw)
+}
+
+func (r *Registry) SetExtension(agentID, name string, raw json.RawMessage) {
+	if len(raw) == 0 {
+		return
+	}
+	r.mu.Lock()
+	if r.extensions[agentID] == nil {
+		r.extensions[agentID] = make(map[string]json.RawMessage)
+	}
+	r.extensions[agentID][name] = raw
+	extsCopy := make(map[string]json.RawMessage, len(r.extensions[agentID]))
+	for k, v := range r.extensions[agentID] {
+		extsCopy[k] = v
+	}
+	sys := r.latest[agentID]
+	r.mu.Unlock()
+
+	r.Broadcast("metrics", LiveSnapshot{
+		AgentID:    agentID,
+		Status:     "online",
+		System:     sys,
+		Extensions: extsCopy,
+	})
 }
 
 func (r *Registry) SetOnline(agentID string, on bool) {
@@ -83,6 +131,7 @@ func (r *Registry) Remove(agentID string) {
 	delete(r.latest, agentID)
 	delete(r.extensions, agentID)
 	delete(r.online, agentID)
+	delete(r.senders, agentID)
 	r.mu.Unlock()
 }
 

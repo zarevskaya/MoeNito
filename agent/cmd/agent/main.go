@@ -30,11 +30,13 @@ func main() {
 	if !cfg.DisableDocker {
 		dockerCol = collector.NewDockerCollector(cfg.DockerHost)
 	}
+	osUpdates := collector.NewOSUpdatesCollector()
+	updater := collector.NewUpdaterClient(cfg.UpdaterSock)
 	extReg := collector.NewRegistry()
-	extReg.Register(collector.NewOSUpdatesCollector())
+	extReg.Register(osUpdates)
 
 	logger.Info("starting moenito-agent", "version", version, "hub", cfg.HubURL, "hostname", cfg.Hostname)
-	client := transport.NewClient(cfg, version, sysCol, dockerCol, extReg, logger)
+	client := transport.NewClient(cfg, version, sysCol, dockerCol, extReg, osUpdates, updater, logger)
 	client.Run(ctx)
 	logger.Info("moenito-agent stopped")
 }

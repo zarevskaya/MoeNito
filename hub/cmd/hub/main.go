@@ -44,6 +44,7 @@ func main() {
 	agentRepo := repository.NewAgentRepo(sqlDB)
 	metricsRepo := repository.NewMetricsRepo(sqlDB)
 	alertRepo := repository.NewAlertRepo(sqlDB)
+	osJobRepo := repository.NewOSJobRepo(sqlDB)
 	settingsRepo := repository.NewSettingsRepo(sqlDB)
 
 	_ = agentRepo.MarkAllOffline(context.Background())
@@ -56,6 +57,7 @@ func main() {
 	// Services
 	authSvc := service.NewAuthService(userRepo, sessionRepo, cfg.SessionTTL)
 	agentSvc := service.NewAgentService(agentRepo, metricsRepo, state)
+	osUpdateSvc := service.NewOSUpdateService(osJobRepo, agentRepo, state)
 	alertSvc := service.NewAlertService(alertRepo, agentRepo, bus)
 	ingestSvc := service.NewIngestService(agentRepo, metricsRepo, alertSvc, state, bus)
 	retentionSvc := service.NewRetentionService(metricsRepo, sessionRepo, alertSvc, cfg.RetentionRaw, cfg.Retention5m, cfg.Retention1h, logger)
@@ -71,8 +73,9 @@ func main() {
 		AuthH:     handler.NewAuthHandler(authSvc, cfg, version),
 		AgentH:    handler.NewAgentHandler(agentSvc, metricsRepo, cfg, version),
 		AlertH:    handler.NewAlertHandler(alertSvc),
+		OSUpdateH: handler.NewOSUpdateHandler(osUpdateSvc),
 		SettingsH: handler.NewSettingsHandler(settingsRepo, state, cfg),
-		WSAgentH:  handler.NewWSAgentHandler(ingestSvc, cfg, logger),
+		WSAgentH:  handler.NewWSAgentHandler(ingestSvc, osUpdateSvc, state, cfg, logger),
 		WebFS:     webFS,
 	})
 

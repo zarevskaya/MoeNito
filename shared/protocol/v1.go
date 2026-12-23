@@ -15,11 +15,20 @@ const (
 )
 
 const (
-	TypeHello     = "hello"
-	TypeHelloAck  = "hello_ack"
-	TypeMetrics   = "metrics"
-	TypeHeartbeat = "heartbeat"
-	TypeError     = "error"
+	TypeHello         = "hello"
+	TypeHelloAck      = "hello_ack"
+	TypeMetrics       = "metrics"
+	TypeHeartbeat     = "heartbeat"
+	TypeError         = "error"
+	TypeCommand       = "command"
+	TypeCommandLog    = "command_log"
+	TypeCommandResult = "command_result"
+)
+
+const (
+	ActionOSCheck   = "os_check"
+	ActionOSUpgrade = "os_upgrade"
+	ActionOSReboot  = "os_reboot"
 )
 
 // Envelope est le format générique versionné échangé sur WSS entre Agent et Hub.
@@ -63,6 +72,27 @@ type MetricsPayload struct {
 type ErrorPayload struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+}
+
+// CommandPayload est envoyé par le Hub vers un Agent pour exécuter une action OS en liste blanche.
+type CommandPayload struct {
+	JobID  string `json:"job_id"`
+	Action string `json:"action"` // os_check | os_upgrade | os_reboot
+}
+
+// CommandLogPayload transporte une ligne de log en streaming temps réel depuis l'Agent.
+type CommandLogPayload struct {
+	JobID string `json:"job_id"`
+	Line  string `json:"line"`
+}
+
+// CommandResultPayload annonce la fin d'une commande et remonte l'état OS rafraîchi.
+type CommandResultPayload struct {
+	JobID      string          `json:"job_id"`
+	Status     string          `json:"status"` // ok | error
+	Error      string          `json:"error,omitempty"`
+	DurationMs int64           `json:"duration_ms"`
+	OSUpdates  json.RawMessage `json:"os_updates,omitempty"`
 }
 
 // EncodeEnvelope sérialise une enveloppe versionnée v1.

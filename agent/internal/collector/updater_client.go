@@ -1,0 +1,123 @@
+package collector
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"strings"
+	"time"
+)
+
+// UpdaterClient communique avec le micro-service hôte moenito-updater via socket Unix.
+// Il n'exécute que 3 actions en liste blanche stricte : check, upgrade, reboot.
+type UpdaterClient struct {
+	sockPath string
+}
+
+func NewUpdaterClient(sockPath string) *UpdaterClient {
+	if strings.TrimSpace(sockPath) == "" {
+		sockPath = "/run/moenito/updater.sock"
+	}
+	return &UpdaterClient{sockPath: sockPath}
+}
+
+type updaterReq struct {
+	Action string `json:"action"`
+}
+
+type updaterMsg struct {
+	Type  string `json:"type"` // "pong" | "log" | "done"
+	Line  string `json:"line,omitempty"`
+	OK    bool   `json:"ok,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+// Available vérifie si le socket moenito-updater est présent et répond au ping.
+func (u *UpdaterClient) Available(ctx context.Context) bool {
+	var d net.Dialer
+	d.Timeout = 2 * time.Second
+	conn, err := d.DialContext(ctx, "unix", u.sockPath)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := conn.Write([]byte(`{"action":"ping"}` + "\n")); err != nil {
+		return false
+	}
+	sc := bufio.NewScanner(conn)
+	if !sc.Scan() {
+		return false
+	}
+	var msg updaterMsg
+	if err := json.Unmarshal(sc.Bytes(), &msg); err != nil {
+		return false
+	}
+	return msg.Type == "pong" && msg.OK
+}
+
+// Run exécute une action ("check", "upgrade" ou "reboot") et diffuse les lignes de log en temps réel.
+func (u *UpdaterClient) Run(ctx context.Context, action string, onLine func(string)) error {
+	switch action {
+	case "check", "upgrade", "reboot":
+	default:
+		return fmt.Errorf("action non autorisée : %s", action)
+	}
+
+	var d net.Dialer
+	d.Timeout = 5 * time.Second
+	conn, err := d.DialContext(ctx, "unix", u.sockPath)
+	if err != nil {
+		return fmt.Errorf("moenito-updater inaccessible (%s) : %w", u.sockPath, err)
+	}
+	defer conn.Close()
+
+	// Annulation propre si le contexte expire
+	doneWatch := make(chan struct{})
+	defer close(doneWatch)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-doneWatch:
+		}
+	}()
+
+	raw, _ := json.Marshal(updaterReq{Action: action})
+	if _, err := conn.Write(append(raw, '\n')); err != nil {
+		return err
+	}
+
+	sc := bufio.NewScanner(conn)
+	sc.Buffer(make([]byte, 0, 64*1024), 256*1024)
+	for sc.Scan() {
+		var msg updaterMsg
+		if err := json.Unmarshal(sc.Bytes(), &msg); err != nil {
+			continue
+		}
+		switch msg.Type {
+		case "log":
+			if onLine != nil && msg.Line != "" {
+				onLine(msg.Line)
+			}
+		case "done":
+			if !msg.OK {
+				if msg.Error != "" {
+					return errors.New(msg.Error)
+				}
+				return errors.New("échec de l'opération système")
+			}
+			return nil
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	if action == "reboot" {
+		return nil
+	}
+	return errors.New("connexion fermée prématurément par moenito-updater")
+}

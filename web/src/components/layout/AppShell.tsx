@@ -1,10 +1,11 @@
 import React from 'react';
-import { Activity, Bell, LogOut, Moon, Server, Settings, Sun } from 'lucide-react';
+import { Activity, ArrowUpCircle, Bell, LogOut, Moon, Server, Settings, Sun } from 'lucide-react';
 
-export type NavKey = 'dashboard' | 'nodes' | 'alerts' | 'settings';
+export type NavKey = 'dashboard' | 'updates' | 'nodes' | 'alerts' | 'settings';
 
 const NAV_ITEMS: { key: NavKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { key: 'dashboard', label: 'Tableau de bord', icon: Activity },
+  { key: 'updates', label: 'Mises à jour', icon: ArrowUpCircle },
   { key: 'nodes', label: 'Nœuds', icon: Server },
   { key: 'alerts', label: 'Alertes', icon: Bell },
   { key: 'settings', label: 'Réglages', icon: Settings },
@@ -18,6 +19,7 @@ export function AppShell({
   onLogout,
   version,
   firingCount,
+  updatesCount,
   children,
 }: {
   active: NavKey;
@@ -27,6 +29,7 @@ export function AppShell({
   onLogout: () => void;
   version: string;
   firingCount: number;
+  updatesCount: number;
   children: React.ReactNode;
 }) {
   return (
@@ -61,6 +64,11 @@ export function AppShell({
                 {key === 'alerts' && firingCount > 0 && (
                   <span className="ml-auto rounded-full bg-red-500/20 text-red-500 px-2 py-0.5 text-[11px] font-semibold">
                     {firingCount}
+                  </span>
+                )}
+                {key === 'updates' && updatesCount > 0 && (
+                  <span className="ml-auto rounded-full bg-amber-500/20 text-amber-500 px-2 py-0.5 text-[11px] font-semibold">
+                    {updatesCount}
                   </span>
                 )}
               </button>
@@ -116,7 +124,7 @@ export function AppShell({
       </main>
 
       {/* Bottom Bar Mobile */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-20 border-t border-zinc-200/80 dark:border-zinc-800/80 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md grid grid-cols-4 px-1 py-1.5">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-20 border-t border-zinc-200/80 dark:border-zinc-800/80 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md grid grid-cols-5 px-1 py-1.5">
         {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
           const on = active === key;
           return (
@@ -124,14 +132,17 @@ export function AppShell({
               key={key}
               type="button"
               onClick={() => onNav(key)}
-              className={`relative flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg text-[11px] font-medium ${
+              className={`relative flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg text-[10px] font-medium ${
                 on ? 'text-violet-500' : 'text-zinc-500'
               }`}
             >
               <Icon className="h-5 w-5" />
               <span className="truncate max-w-full">{label.split(' ')[0]}</span>
               {key === 'alerts' && firingCount > 0 && (
-                <span className="absolute top-0.5 right-4 h-2 w-2 rounded-full bg-red-500" />
+                <span className="absolute top-0.5 right-3 h-2 w-2 rounded-full bg-red-500" />
+              )}
+              {key === 'updates' && updatesCount > 0 && (
+                <span className="absolute top-0.5 right-3 h-2 w-2 rounded-full bg-amber-500" />
               )}
             </button>
           );

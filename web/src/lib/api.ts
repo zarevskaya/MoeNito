@@ -44,9 +44,21 @@ export interface OSUpdatesInfo {
   available: number;
   security: number;
   reboot_required: boolean;
+  reboot_packages?: string[];
   manager: string;
   checked_at: number;
   packages?: string[];
+}
+
+export interface OSUpdateJob {
+  id: string;
+  agent_id: string;
+  action: 'os_check' | 'os_upgrade' | 'os_reboot';
+  status: 'running' | 'ok' | 'error';
+  logs: string;
+  error: string;
+  started_at: number;
+  finished_at?: number;
 }
 
 export interface Agent {
@@ -156,6 +168,10 @@ export const api = {
   deleteAgent: (id: string) => req('DELETE', `/api/v1/agents/${encodeURIComponent(id)}`),
   getMetrics: (id: string, range: string) => req<{ range: string; points: MetricPoint[] }>('GET', `/api/v1/agents/${encodeURIComponent(id)}/metrics?range=${encodeURIComponent(range)}`),
   getContainers: (id: string) => req<{ containers: ContainerStat[] }>('GET', `/api/v1/agents/${encodeURIComponent(id)}/containers`),
+  osCheck: (id: string) => req<{ job: OSUpdateJob }>('POST', `/api/v1/agents/${encodeURIComponent(id)}/os/check`),
+  osUpgrade: (id: string) => req<{ job: OSUpdateJob }>('POST', `/api/v1/agents/${encodeURIComponent(id)}/os/upgrade`),
+  osReboot: (id: string) => req<{ job: OSUpdateJob }>('POST', `/api/v1/agents/${encodeURIComponent(id)}/os/reboot`),
+  listOSJobs: (id: string) => req<{ jobs: OSUpdateJob[] }>('GET', `/api/v1/agents/${encodeURIComponent(id)}/os/jobs`),
 
   listRules: () => req<{ rules: AlertRule[] }>('GET', '/api/v1/alerts/rules'),
   createRule: (payload: Omit<AlertRule, 'id' | 'enabled' | 'created_at'>) => req<AlertRule>('POST', '/api/v1/alerts/rules', payload),

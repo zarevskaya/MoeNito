@@ -10,10 +10,29 @@ export interface LiveMetricsEvent {
   containers?: number;
 }
 
+export interface OSJobLogEvent {
+  agent_id: string;
+  job_id: string;
+  line: string;
+  ts: number;
+}
+
+export interface OSJobResultEvent {
+  agent_id: string;
+  job_id: string;
+  status: 'ok' | 'error';
+  error?: string;
+  duration_ms: number;
+  os_updates?: OSUpdatesInfo;
+  ts: number;
+}
+
 export function useLiveStream(
   enabled: boolean,
   onMetrics: (ev: LiveMetricsEvent) => void,
   onStatus?: (ev: { agent_id: string; status: 'online' | 'offline'; ts: number }) => void,
+  onOSJobLog?: (ev: OSJobLogEvent) => void,
+  onOSJobResult?: (ev: OSJobResultEvent) => void,
 ) {
   useEffect(() => {
     if (!enabled) return;
@@ -28,12 +47,26 @@ export function useLiveStream(
         try {
           onMetrics(JSON.parse(e.data));
         } catch {
-          // ignore malformed frame
+          // ignore
         }
       });
       es.addEventListener('status', (e: MessageEvent) => {
         try {
           onStatus?.(JSON.parse(e.data));
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener('os_job_log', (e: MessageEvent) => {
+        try {
+          onOSJobLog?.(JSON.parse(e.data));
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener('os_job_result', (e: MessageEvent) => {
+        try {
+          onOSJobResult?.(JSON.parse(e.data));
         } catch {
           // ignore
         }
@@ -52,5 +85,5 @@ export function useLiveStream(
       if (timer) clearTimeout(timer);
       es?.close();
     };
-  }, [enabled, onMetrics, onStatus]);
+  }, [enabled, onMetrics, onStatus, onOSJobLog, onOSJobResult]);
 }

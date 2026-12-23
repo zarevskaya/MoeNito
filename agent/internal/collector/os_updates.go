@@ -18,6 +18,7 @@ type OSUpdatesInfo struct {
 	Available      int      `json:"available"`
 	Security       int      `json:"security"`
 	RebootRequired bool     `json:"reboot_required"`
+	RebootPackages []string `json:"reboot_packages,omitempty"`
 	Manager        string   `json:"manager"`
 	CheckedAt      int64    `json:"checked_at"`
 	Packages       []string `json:"packages,omitempty"`
@@ -37,6 +38,13 @@ func NewOSUpdatesCollector() *OSUpdatesCollector {
 }
 
 func (c *OSUpdatesCollector) Name() string { return "os_updates" }
+
+func (c *OSUpdatesCollector) InvalidateCache() {
+	c.mu.Lock()
+	c.cached = nil
+	c.cachedAt = time.Time{}
+	c.mu.Unlock()
+}
 
 func (c *OSUpdatesCollector) Collect(_ context.Context) (json.RawMessage, error) {
 	c.mu.Lock()
@@ -60,24 +68,66 @@ func (c *OSUpdatesCollector) Collect(_ context.Context) (json.RawMessage, error)
 }
 
 func detectOSUpdates() *OSUpdatesInfo {
-	reboot := fileExists("/host/var/run/reboot-required") || fileExists("/var/run/reboot-required")
+	reboot := fileExists("/host/root/var/run/reboot-required") ||
+		fileExists("/host/root/run/reboot-required") ||
+		fileExists("/host/var/run/reboot-required") ||
+		fileExists("/var/run/reboot-required")
+	rebootPkgs := readRebootPackages()
 
 	// 1) Lecture dpkg/status + apt/lists/*_Packages (fonctionne sur Debian, Ubuntu, OMV, Proxmox, Raspberry Pi OS)
-	dpkgPath := firstExisting("/host/var/lib/dpkg/status", "/var/lib/dpkg/status")
-	aptListsDir := firstExistingDir("/host/var/lib/apt/lists", "/var/lib/apt/lists")
+	dpkgPath := firstExisting("/host/var/lib/dpkg/status", "/host/root/var/lib/dpkg/status", "/var/lib/dpkg/status")
+	aptListsDir := firstExistingDir("/host/var/lib/apt/lists", "/host/root/var/lib/apt/lists", "/var/lib/apt/lists")
 	if dpkgPath != "" && aptListsDir != "" {
 		if info := checkAptLists(dpkgPath, aptListsDir, reboot); info != nil {
+			info.RebootPackages = rebootPkgs
 			return info
 		}
 	}
 
 	// 2) Fallback Ubuntu update-notifier
-	if notifierPath := firstExisting("/host/var/lib/update-notifier/updates-available", "/var/lib/update-notifier/updates-available"); notifierPath != "" {
+	if notifierPath := firstExisting("/host/var/lib/update-notifier/updates-available", "/host/root/var/lib/update-notifier/updates-available", "/var/lib/update-notifier/updates-available"); notifierPath != "" {
 		if info := parseUpdateNotifier(notifierPath, reboot); info != nil {
+			info.RebootPackages = rebootPkgs
 			return info
 		}
 	}
 	return nil
+}
+
+func readRebootPackages() []string {
+	p := firstExisting(
+		"/host/root/var/run/reboot-required.pkgs",
+		"/host/root/run/reboot-required.pkgs",
+		"/host/var/run/reboot-required.pkgs",
+		"/var/run/reboot-required.pkgs",
+	)
+	if p == "" {
+		return nil
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	seen := make(map[string]struct{})
+	var pkgs []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		if _, ok := seen[line]; ok {
+			continue
+		}
+		seen[line] = struct{}{}
+		pkgs = append(pkgs, line)
+		if len(pkgs) >= 20 {
+			break
+		}
+	}
+	sort.Strings(pkgs)
+	return pkgs
 }
 
 func checkAptLists(dpkgPath, aptListsDir string, reboot bool) *OSUpdatesInfo {

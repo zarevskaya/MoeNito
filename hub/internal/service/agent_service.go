@@ -124,7 +124,7 @@ func BuildAgentCompose(name, hubWSURL, token, version string) string {
 	}
 	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
 	if version == "" {
-		version = "0.2.4"
+		version = "0.3.0"
 	}
 	return fmt.Sprintf(`name: moenito-agent
 
@@ -153,6 +153,8 @@ services:
       # Détection lecture seule des mises à jour OS (Debian / Ubuntu / OMV) :
       - /var/lib/dpkg:/host/var/lib/dpkg:ro
       - /var/lib/apt/lists:/host/var/lib/apt/lists:ro
+      # Optionnel : mises à jour OS & redémarrage via moenito-updater :
+      - /run/moenito:/run/moenito
       # Optionnel (supprimez cette ligne si Docker n'est pas installé) :
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
