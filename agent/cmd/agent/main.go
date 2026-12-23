@@ -1,0 +1,39 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"moenito/agent/internal/collector"
+	"moenito/agent/internal/config"
+	"moenito/agent/internal/transport"
+)
+
+var version = "0.1.0"
+
+func main() {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	cfg, err := config.Load()
+	if err != nil {
+		logger.Error("configuration error", "error", err)
+		os.Exit(1)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	sysCol := collector.NewSystemCollector()
+	var dockerCol *collector.DockerCollector
+	if !cfg.DisableDocker {
+		dockerCol = collector.NewDockerCollector(cfg.DockerHost)
+	}
+	extReg := collector.NewRegistry()
+
+	logger.Info("starting moenito-agent", "version", version, "hub", cfg.HubURL, "hostname", cfg.Hostname)
+	client := transport.NewClient(cfg, version, sysCol, dockerCol, extReg, logger)
+	client.Run(ctx)
+	logger.Info("moenito-agent stopped")
+}

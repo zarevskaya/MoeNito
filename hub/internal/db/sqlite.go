@@ -1,0 +1,45 @@
+package db
+
+import (
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	_ "modernc.org/sqlite"
+)
+
+// Open initialise SQLite en mode WAL avec clés étrangères et verrouillage propre.
+func Open(dbPath string) (*sql.DB, error) {
+	if dbPath != ":memory:" {
+		if err := os.MkdirAll(filepath.Dir(dbPath), 0o750); err != nil {
+			return nil, fmt.Errorf("create data dir: %w", err)
+		}
+	}
+	dsn := dbPath
+	if dbPath != ":memory:" {
+		dsn = fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)", dbPath)
+	}
+	conn, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	// SQLite WAL fonctionne de manière optimale avec une connexion d'écriture sérialisée.
+	conn.SetMaxOpenConns(1)
+	if dbPath == ":memory:" {
+		for _, p := range []string{
+			"PRAGMA foreign_keys = ON",
+			"PRAGMA busy_timeout = 5000",
+		} {
+			if _, err := conn.Exec(p); err != nil {
+				_ = conn.Close()
+				return nil, err
+			}
+		}
+	}
+	if err := conn.Ping(); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}

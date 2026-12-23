@@ -1,0 +1,157 @@
+export interface DiskStat {
+  mount: string;
+  fs: string;
+  total: number;
+  used: number;
+  used_pct: number;
+}
+
+export interface SystemMetrics {
+  cpu_pct: number;
+  mem_used: number;
+  mem_total: number;
+  mem_pct: number;
+  swap_used: number;
+  swap_total: number;
+  load_1: number;
+  load_5: number;
+  load_15: number;
+  uptime_sec: number;
+  net_rx_bps: number;
+  net_tx_bps: number;
+  disk_read_bps: number;
+  disk_write_bps: number;
+  disk_used_pct: number;
+  disks?: DiskStat[];
+}
+
+export interface ContainerStat {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  health?: string;
+  cpu_pct: number;
+  mem_used: number;
+  mem_limit: number;
+  net_rx_bps: number;
+  net_tx_bps: number;
+  started_at: number;
+}
+
+export interface Agent {
+  id: string;
+  name: string;
+  token_prefix: string;
+  hostname: string;
+  os: string;
+  arch: string;
+  kernel: string;
+  cpu_cores: number;
+  mem_total: number;
+  agent_version: string;
+  capabilities: string[];
+  status: 'pending' | 'online' | 'offline';
+  last_seen_at: number;
+  created_at: number;
+  latest?: SystemMetrics;
+}
+
+export interface MetricPoint {
+  ts: number;
+  cpu_pct: number;
+  cpu_max?: number;
+  mem_pct: number;
+  mem_max?: number;
+  mem_used: number;
+  load_1: number;
+  net_rx_bps: number;
+  net_tx_bps: number;
+  disk_read_bps: number;
+  disk_write_bps: number;
+  disk_used_pct: number;
+}
+
+export interface AlertRule {
+  id: string;
+  agent_id: string | null;
+  metric: 'cpu_pct' | 'mem_pct' | 'disk_used_pct' | 'load_1' | 'offline';
+  operator: 'gt' | 'gte' | 'lt' | 'lte';
+  threshold: number;
+  for_seconds: number;
+  enabled: boolean;
+  created_at: number;
+}
+
+export interface AlertEvent {
+  id: number;
+  rule_id?: string;
+  agent_id: string;
+  agent_name: string;
+  severity: 'info' | 'warning' | 'critical';
+  state: 'firing' | 'resolved';
+  metric: string;
+  value: number;
+  threshold: number;
+  message: string;
+  triggered_at: number;
+  resolved_at?: number;
+}
+
+export interface NotificationChannel {
+  id: string;
+  kind: 'log' | 'gotify' | 'ntfy' | 'webhook';
+  name: string;
+  enabled: boolean;
+  config_json: string;
+  has_secret: boolean;
+  events: string[];
+}
+
+export interface AuthStatus {
+  needs_setup: boolean;
+  authenticated: boolean;
+  user?: { id: number; username: string };
+  version: string;
+}
+
+async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    credentials: 'same-origin',
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Erreur HTTP ${res.status}`);
+  }
+  return data as T;
+}
+
+export const api = {
+  authStatus: () => req<AuthStatus>('GET', '/api/v1/auth/status'),
+  setup: (username: string, password: string) => req('POST', '/api/v1/auth/setup', { username, password }),
+  login: (username: string, password: string) => req('POST', '/api/v1/auth/login', { username, password }),
+  logout: () => req('POST', '/api/v1/auth/logout'),
+
+  listAgents: () => req<{ agents: Agent[] }>('GET', '/api/v1/agents'),
+  createAgent: (name: string) => req<{ agent: Agent; token: string; compose_snippet: string }>('POST', '/api/v1/agents', { name }),
+  getAgent: (id: string) => req<Agent>('GET', `/api/v1/agents/${encodeURIComponent(id)}`),
+  renameAgent: (id: string, name: string) => req('PATCH', `/api/v1/agents/${encodeURIComponent(id)}`, { name }),
+  deleteAgent: (id: string) => req('DELETE', `/api/v1/agents/${encodeURIComponent(id)}`),
+  getMetrics: (id: string, range: string) => req<{ range: string; points: MetricPoint[] }>('GET', `/api/v1/agents/${encodeURIComponent(id)}/metrics?range=${encodeURIComponent(range)}`),
+  getContainers: (id: string) => req<{ containers: ContainerStat[] }>('GET', `/api/v1/agents/${encodeURIComponent(id)}/containers`),
+
+  listRules: () => req<{ rules: AlertRule[] }>('GET', '/api/v1/alerts/rules'),
+  createRule: (payload: Omit<AlertRule, 'id' | 'enabled' | 'created_at'>) => req<AlertRule>('POST', '/api/v1/alerts/rules', payload),
+  toggleRule: (id: string, enabled: boolean) => req('PATCH', `/api/v1/alerts/rules/${encodeURIComponent(id)}`, { enabled }),
+  deleteRule: (id: string) => req('DELETE', `/api/v1/alerts/rules/${encodeURIComponent(id)}`),
+  listAlertEvents: () => req<{ events: AlertEvent[] }>('GET', '/api/v1/alerts/events?limit=100'),
+
+  getSettings: () => req<{ settings: Record<string, unknown>; channels: NotificationChannel[]; retention: { raw_hours: number; '5m_days': number; '1h_days': number } }>('GET', '/api/v1/settings'),
+  updateSettings: (patch: Record<string, unknown>) => req('PUT', '/api/v1/settings', patch),
+  saveChannel: (ch: Partial<NotificationChannel>) => req<NotificationChannel>('POST', '/api/v1/notifications/channels', ch),
+  deleteChannel: (id: string) => req('DELETE', `/api/v1/notifications/channels/${encodeURIComponent(id)}`),
+};

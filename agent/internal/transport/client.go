@@ -1,0 +1,188 @@
+package transport
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"moenito/agent/internal/collector"
+	"moenito/agent/internal/config"
+	"moenito/shared/protocol"
+)
+
+type Client struct {
+	cfg     *config.Config
+	version string
+	sys     *collector.SystemCollector
+	docker  *collector.DockerCollector
+	exts    *collector.Registry
+	log     *slog.Logger
+}
+
+func NewClient(cfg *config.Config, version string, sys *collector.SystemCollector, docker *collector.DockerCollector, exts *collector.Registry, log *slog.Logger) *Client {
+	return &Client{
+		cfg:     cfg,
+		version: version,
+		sys:     sys,
+		docker:  docker,
+		exts:    exts,
+		log:     log,
+	}
+}
+
+func (c *Client) Run(ctx context.Context) {
+	backoff := time.Second
+	const maxBackoff = 30 * time.Second
+
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		err := c.connectAndServe(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			c.log.Warn("hub connection closed", "error", err, "retry_in", backoff.String())
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+		if backoff > maxBackoff {
+			backoff = maxBackoff
+		}
+	}
+}
+
+func (c *Client) connectAndServe(ctx context.Context) error {
+	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	conn, _, err := dialer.DialContext(ctx, c.cfg.HubURL, nil)
+	if err != nil {
+		return fmt.Errorf("dial %s: %w", c.cfg.HubURL, err)
+	}
+	defer conn.Close()
+	conn.SetReadLimit(protocol.MaxMessageBytes)
+
+	caps := []string{"system"}
+	dockerOK := c.docker != nil && !c.cfg.DisableDocker && c.docker.Available(ctx)
+	if dockerOK {
+		caps = append(caps, "docker")
+	}
+	if c.exts != nil {
+		caps = append(caps, c.exts.Capabilities()...)
+	}
+
+	meta := c.sys.HostInfo(ctx, c.cfg.Hostname)
+	hello := protocol.HelloPayload{
+		Token:        c.cfg.Token,
+		AgentVersion: c.version,
+		Hostname:     meta.Hostname,
+		OS:           meta.OS,
+		Arch:         meta.Arch,
+		Kernel:       meta.Kernel,
+		CPUCores:     meta.CPUCores,
+		MemTotal:     meta.MemTotal,
+		Capabilities: caps,
+	}
+	rawHello, err := protocol.EncodeEnvelope(protocol.TypeHello, time.Now().Unix(), hello)
+	if err != nil {
+		return err
+	}
+	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	if err := conn.WriteMessage(websocket.TextMessage, rawHello); err != nil {
+		return fmt.Errorf("send hello: %w", err)
+	}
+
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	_, ackBytes, err := conn.ReadMessage()
+	if err != nil {
+		return fmt.Errorf("read hello_ack: %w", err)
+	}
+	var env protocol.Envelope
+	if err := json.Unmarshal(ackBytes, &env); err != nil {
+		return fmt.Errorf("decode hello_ack: %w", err)
+	}
+	if env.Type == protocol.TypeError {
+		var ep protocol.ErrorPayload
+		_ = json.Unmarshal(env.Payload, &ep)
+		return fmt.Errorf("hub rejected agent (%s): %s", ep.Code, ep.Message)
+	}
+	if env.Type != protocol.TypeHelloAck {
+		return errors.New("unexpected handshake response from hub")
+	}
+	var ack protocol.HelloAckPayload
+	if err := json.Unmarshal(env.Payload, &ack); err != nil {
+		return fmt.Errorf("decode hello_ack payload: %w", err)
+	}
+
+	interval := c.cfg.Interval
+	if ack.PushIntervalSec >= 2 && ack.PushIntervalSec <= 300 {
+		interval = time.Duration(ack.PushIntervalSec) * time.Second
+	}
+	c.log.Info("connected to hub", "agent_id", ack.AgentID, "name", ack.Name, "interval", interval.String(), "docker", dockerOK)
+
+	// Reader goroutine pour détecter la fermeture et répondre aux pings
+	readErr := make(chan error, 1)
+	go func() {
+		_ = conn.SetReadDeadline(time.Time{})
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				readErr <- err
+				return
+			}
+		}
+	}()
+
+	// Envoi immédiat au démarrage puis toutes les `interval`
+	if err := c.pushMetrics(ctx, conn, dockerOK); err != nil {
+		return err
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "shutdown"), time.Now().Add(2*time.Second))
+			return ctx.Err()
+		case err := <-readErr:
+			return err
+		case <-ticker.C:
+			if err := c.pushMetrics(ctx, conn, dockerOK); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func (c *Client) pushMetrics(ctx context.Context, conn *websocket.Conn, dockerOK bool) error {
+	collectCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+
+	payload := protocol.MetricsPayload{
+		System: c.sys.Collect(collectCtx),
+	}
+	if dockerOK {
+		if list, err := c.docker.Collect(collectCtx); err == nil {
+			payload.Containers = list
+		}
+	}
+	if c.exts != nil {
+		payload.Extensions = c.exts.CollectAll(collectCtx)
+	}
+
+	raw, err := protocol.EncodeEnvelope(protocol.TypeMetrics, time.Now().Unix(), payload)
+	if err != nil {
+		return err
+	}
+	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	return conn.WriteMessage(websocket.TextMessage, raw)
+}

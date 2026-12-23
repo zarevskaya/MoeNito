@@ -1,0 +1,183 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"moenito/hub/internal/config"
+	"moenito/hub/internal/domain"
+	"moenito/hub/internal/service"
+)
+
+const sessionCookieName = "moenito_session"
+
+type ctxKey string
+
+const userCtxKey ctxKey = "user"
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+func decodeJSON(r *http.Request, dst any, maxBytes int64) error {
+	if maxBytes <= 0 {
+		maxBytes = 64 << 10
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxBytes))
+	return dec.Decode(dst)
+}
+
+func clientIP(r *http.Request, trustProxy bool) string {
+	if trustProxy {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			return strings.TrimSpace(strings.Split(xff, ",")[0])
+		}
+		if xr := r.Header.Get("X-Real-IP"); xr != "" {
+			return strings.TrimSpace(xr)
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; frame-ancestors 'none'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func csrfCheck(cfg *config.Config) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+				next.ServeHTTP(w, r)
+				return
+			}
+			origin := strings.TrimSpace(r.Header.Get("Origin"))
+			if origin != "" {
+				u, err := url.Parse(origin)
+				if err != nil {
+					writeErr(w, http.StatusForbidden, "Origine invalide")
+					return
+				}
+				if cfg.AllowedOrigin != "" && strings.EqualFold(origin, cfg.AllowedOrigin) {
+					next.ServeHTTP(w, r)
+					return
+				}
+				if !strings.EqualFold(u.Host, r.Host) {
+					writeErr(w, http.StatusForbidden, "Origine refusée")
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func requireAuth(auth *service.AuthService) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c, err := r.Cookie(sessionCookieName)
+			if err != nil || c.Value == "" {
+				writeErr(w, http.StatusUnauthorized, "Authentification requise")
+				return
+			}
+			u, err := auth.Authenticate(r.Context(), c.Value)
+			if err != nil || u == nil {
+				writeErr(w, http.StatusUnauthorized, "Session expirée")
+				return
+			}
+			ctx := context.WithValue(r.Context(), userCtxKey, u)
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+func currentUser(r *http.Request) *domain.User {
+	u, _ := r.Context().Value(userCtxKey).(*domain.User)
+	return u
+}
+
+func setSessionCookie(w http.ResponseWriter, r *http.Request, cfg *config.Config, token string) {
+	secure := cfg.CookieSecure || r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   int(cfg.SessionTTL.Seconds()),
+	})
+}
+
+func clearSessionCookie(w http.ResponseWriter, r *http.Request, cfg *config.Config) {
+	secure := cfg.CookieSecure || r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+	})
+}
+
+// loginLimiter limite les tentatives de connexion par IP (10 essais / 15 min).
+type loginLimiter struct {
+	mu       sync.Mutex
+	attempts map[string][]time.Time
+}
+
+func newLoginLimiter() *loginLimiter {
+	return &loginLimiter{attempts: make(map[string][]time.Time)}
+}
+
+func (l *loginLimiter) allow(ip string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	cut := now.Add(-15 * time.Minute)
+	var kept []time.Time
+	for _, t := range l.attempts[ip] {
+		if t.After(cut) {
+			kept = append(kept, t)
+		}
+	}
+	l.attempts[ip] = kept
+	return len(kept) < 10
+}
+
+func (l *loginLimiter) fail(ip string) {
+	l.mu.Lock()
+	l.attempts[ip] = append(l.attempts[ip], time.Now())
+	l.mu.Unlock()
+}
+
+func (l *loginLimiter) reset(ip string) {
+	l.mu.Lock()
+	delete(l.attempts, ip)
+	l.mu.Unlock()
+}

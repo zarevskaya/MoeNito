@@ -1,0 +1,24 @@
+# Binaries & build outputs
+bin/
+dist/
+hub/web/dist/
+*.exe
+*.out
+*.test
+
+# Local data & env
+.env
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Node / Web
+web/node_modules/
+web/dist/
+web/.vite/
+
+# OS & Editors
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,83 @@
+import React, { useState } from 'react';
+import { Lock } from 'lucide-react';
+import { api } from '../lib/api';
+import { Button, Card, Input } from '../components/ui/Primitives';
+
+export function AuthPage({ needsSetup, onSuccess }: { needsSetup: boolean; onSuccess: () => void }) {
+  const [username, setUsername] = useState('admin');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (needsSetup && password !== confirm) {
+      setError('Les mots de passe ne correspondent pas.');
+      return;
+    }
+    setLoading(true);
+    try {
+      if (needsSetup) {
+        await api.setup(username, password);
+      } else {
+        await api.login(username, password);
+      }
+      onSuccess();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur d’authentification');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex items-center justify-center p-4 bg-zinc-50 dark:bg-zinc-950">
+      <Card className="w-full max-w-md p-6 sm:p-8 shadow-2xl">
+        <div className="flex flex-col items-center text-center mb-6">
+          <img src="/icon.svg" alt="MoeNito" className="h-12 w-12 rounded-xl mb-3" />
+          <h1 className="text-xl font-bold tracking-tight">MoeNito</h1>
+          <p className="text-sm text-zinc-500 mt-1">
+            {needsSetup
+              ? 'Créez votre compte administrateur unique pour démarrer.'
+              : 'Connectez-vous pour accéder à vos serveurs.'}
+          </p>
+        </div>
+
+        <form onSubmit={submit} className="space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-zinc-500 mb-1.5">Identifiant</label>
+            <Input value={username} onChange={(e) => setUsername(e.target.value)} required autoComplete="username" />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-zinc-500 mb-1.5">
+              Mot de passe {needsSetup && <span className="text-zinc-400">(10 caractères min.)</span>}
+            </label>
+            <Input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              minLength={needsSetup ? 10 : 1}
+              autoComplete={needsSetup ? 'new-password' : 'current-password'}
+            />
+          </div>
+          {needsSetup && (
+            <div>
+              <label className="block text-xs font-medium text-zinc-500 mb-1.5">Confirmer le mot de passe</label>
+              <Input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required autoComplete="new-password" />
+            </div>
+          )}
+
+          {error && <p className="text-xs text-red-500">{error}</p>}
+
+          <Button type="submit" variant="primary" disabled={loading} className="w-full h-10">
+            <Lock className="h-4 w-4" />
+            {loading ? 'Veuillez patienter…' : needsSetup ? 'Initialiser MoeNito' : 'Connexion'}
+          </Button>
+        </form>
+      </Card>
+    </div>
+  );
+}

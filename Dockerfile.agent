@@ -1,0 +1,14 @@
+# Stage 1: Build static Go Agent (CGO_ENABLED=0)
+FROM golang:1.24-alpine AS builder
+ARG VERSION=0.1.0
+WORKDIR /src
+COPY go.work ./
+COPY shared/ ./shared/
+COPY hub/go.mod hub/go.sum* ./hub/
+COPY agent/ ./agent/
+RUN cd agent && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/moenito-agent ./cmd/agent
+
+# Stage 2: Scratch / Distroless ultra-minimal (avec certificats CA pour WSS)
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=builder /out/moenito-agent /moenito-agent
+ENTRYPOINT ["/moenito-agent"]

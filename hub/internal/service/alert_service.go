@@ -1,0 +1,266 @@
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"moenito/hub/internal/domain"
+	"moenito/hub/internal/repository"
+	"moenito/shared/model"
+)
+
+type AlertService struct {
+	repo   *repository.AlertRepo
+	agents *repository.AgentRepo
+	bus    *EventBus
+
+	mu         sync.Mutex
+	breachSince map[string]int64 // "ruleID:agentID" -> unix ts
+}
+
+func NewAlertService(repo *repository.AlertRepo, agents *repository.AgentRepo, bus *EventBus) *AlertService {
+	return &AlertService{
+		repo:        repo,
+		agents:      agents,
+		bus:         bus,
+		breachSince: make(map[string]int64),
+	}
+}
+
+func (s *AlertService) CreateRule(ctx context.Context, agentID *string, metric, operator string, threshold float64, forSec int) (*domain.AlertRule, error) {
+	switch metric {
+	case "cpu_pct", "mem_pct", "disk_used_pct", "load_1", "offline":
+	default:
+		return nil, errors.New("métrique d'alerte non supportée")
+	}
+	switch operator {
+	case "gt", "gte", "lt", "lte":
+	default:
+		operator = "gt"
+	}
+	if forSec < 0 || forSec > 86400 {
+		forSec = 120
+	}
+	idBytes := make([]byte, 8)
+	_, _ = rand.Read(idBytes)
+	now := time.Now().Unix()
+	ru := domain.AlertRule{
+		ID:         hex.EncodeToString(idBytes),
+		AgentID:    agentID,
+		Metric:     metric,
+		Operator:   operator,
+		Threshold:  threshold,
+		ForSeconds: forSec,
+		Enabled:    true,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	}
+	if err := s.repo.CreateRule(ctx, ru); err != nil {
+		return nil, err
+	}
+	return &ru, nil
+}
+
+func (s *AlertService) ListRules(ctx context.Context) ([]domain.AlertRule, error) {
+	return s.repo.ListRules(ctx)
+}
+
+func (s *AlertService) ToggleRule(ctx context.Context, id string, enabled bool) error {
+	return s.repo.ToggleRule(ctx, id, enabled, time.Now().Unix())
+}
+
+func (s *AlertService) DeleteRule(ctx context.Context, id string) error {
+	return s.repo.DeleteRule(ctx, id)
+}
+
+func (s *AlertService) ListEvents(ctx context.Context, limit int) ([]domain.AlertEvent, error) {
+	return s.repo.ListEvents(ctx, limit)
+}
+
+// EvaluateMetrics vérifie toutes les règles actives applicables à cet agent.
+func (s *AlertService) EvaluateMetrics(ctx context.Context, ag domain.Agent, sys model.SystemMetrics, now int64) {
+	rules, err := s.repo.ListRules(ctx)
+	if err != nil {
+		return
+	}
+	for _, ru := range rules {
+		if !ru.Enabled || ru.Metric == "offline" {
+			continue
+		}
+		if ru.AgentID != nil && *ru.AgentID != "" && *ru.AgentID != ag.ID {
+			continue
+		}
+		val, ok := extractMetric(ru.Metric, sys)
+		if !ok {
+			continue
+		}
+		breached := compare(val, ru.Operator, ru.Threshold)
+		s.handleCondition(ctx, ru, ag, val, breached, now)
+	}
+}
+
+// CheckOfflineRules évalue les règles de type "offline" périodiquement.
+func (s *AlertService) CheckOfflineRules(ctx context.Context) {
+	rules, err := s.repo.ListRules(ctx)
+	if err != nil {
+		return
+	}
+	agents, err := s.agents.List(ctx)
+	if err != nil {
+		return
+	}
+	now := time.Now().Unix()
+	for _, ru := range rules {
+		if !ru.Enabled || ru.Metric != "offline" {
+			continue
+		}
+		for _, ag := range agents {
+			if ag.Status == "pending" {
+				continue
+			}
+			if ru.AgentID != nil && *ru.AgentID != "" && *ru.AgentID != ag.ID {
+				continue
+			}
+			isOffline := ag.Status == "offline" || (ag.LastSeenAt > 0 && now-ag.LastSeenAt > int64(max(ru.ForSeconds, 30)))
+			offlineSec := float64(0)
+			if ag.LastSeenAt > 0 && isOffline {
+				offlineSec = float64(now - ag.LastSeenAt)
+			}
+			s.handleCondition(ctx, ru, ag, offlineSec, isOffline, now)
+		}
+	}
+}
+
+func (s *AlertService) handleCondition(ctx context.Context, ru domain.AlertRule, ag domain.Agent, val float64, breached bool, now int64) {
+	key := ru.ID + ":" + ag.ID
+	s.mu.Lock()
+	if !breached {
+		delete(s.breachSince, key)
+		s.mu.Unlock()
+		resolved, err := s.repo.ResolveOpenEvent(ctx, ru.ID, ag.ID, now)
+		if err == nil && resolved && s.bus != nil {
+			rid := ru.ID
+			s.bus.Publish(domain.Event{
+				Type:      domain.EventAlertResolved,
+				Severity:  "info",
+				AgentID:   ag.ID,
+				AgentName: ag.Name,
+				RuleID:    &rid,
+				Metric:    ru.Metric,
+				Value:     val,
+				Threshold: ru.Threshold,
+				Title:     fmt.Sprintf("[%s] Alerte résolue : %s", ag.Name, metricLabel(ru.Metric)),
+				Message:   fmt.Sprintf("Retour à la normale pour %s (valeur actuelle : %.1f)", metricLabel(ru.Metric), val),
+				Timestamp: now,
+			})
+		}
+		return
+	}
+
+	since, exists := s.breachSince[key]
+	if !exists {
+		since = now
+		s.breachSince[key] = since
+	}
+	s.mu.Unlock()
+
+	if now-since < int64(ru.ForSeconds) {
+		return
+	}
+	open, err := s.repo.HasOpenEvent(ctx, ru.ID, ag.ID)
+	if err != nil || open {
+		return
+	}
+
+	rid := ru.ID
+	sev := "warning"
+	if ru.Metric == "offline" || val >= 95 {
+		sev = "critical"
+	}
+	msg := formatAlertMessage(ag.Name, ru, val)
+	_, _ = s.repo.InsertEvent(ctx, domain.AlertEvent{
+		RuleID:      &rid,
+		AgentID:     ag.ID,
+		Severity:    sev,
+		State:       "firing",
+		Metric:      ru.Metric,
+		Value:       val,
+		Threshold:   ru.Threshold,
+		Message:     msg,
+		TriggeredAt: now,
+	})
+	if s.bus != nil {
+		s.bus.Publish(domain.Event{
+			Type:      domain.EventAlertTriggered,
+			Severity:  sev,
+			AgentID:   ag.ID,
+			AgentName: ag.Name,
+			RuleID:    &rid,
+			Metric:    ru.Metric,
+			Value:     val,
+			Threshold: ru.Threshold,
+			Title:     fmt.Sprintf("[%s] Alerte %s", ag.Name, metricLabel(ru.Metric)),
+			Message:   msg,
+			Timestamp: now,
+		})
+	}
+}
+
+func extractMetric(metric string, sys model.SystemMetrics) (float64, bool) {
+	switch metric {
+	case "cpu_pct":
+		return sys.CPUPct, true
+	case "mem_pct":
+		return sys.MemPct, true
+	case "disk_used_pct":
+		return sys.DiskUsedPct, true
+	case "load_1":
+		return sys.Load1, true
+	default:
+		return 0, false
+	}
+}
+
+func compare(v float64, op string, threshold float64) bool {
+	switch op {
+	case "gt":
+		return v > threshold
+	case "gte":
+		return v >= threshold
+	case "lt":
+		return v < threshold
+	case "lte":
+		return v <= threshold
+	default:
+		return v > threshold
+	}
+}
+
+func metricLabel(m string) string {
+	switch m {
+	case "cpu_pct":
+		return "CPU"
+	case "mem_pct":
+		return "RAM"
+	case "disk_used_pct":
+		return "Disque"
+	case "load_1":
+		return "Load Average"
+	case "offline":
+		return "Serveur hors ligne"
+	default:
+		return m
+	}
+}
+
+func formatAlertMessage(agentName string, ru domain.AlertRule, val float64) string {
+	if ru.Metric == "offline" {
+		return fmt.Sprintf("Le serveur %s est injoignable depuis plus de %d s.", agentName, ru.ForSeconds)
+	}
+	return fmt.Sprintf("%s sur %s : %.1f (seuil %.1f pendant %d s)", metricLabel(ru.Metric), agentName, val, ru.Threshold, ru.ForSeconds)
+}

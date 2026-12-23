@@ -1,0 +1,76 @@
+name: moenito
+
+services:
+  hub:
+    image: ghcr.io/zarevskaya/moenito-hub:${MOENITO_VERSION:-0.1.0}
+    build:
+      context: .
+      dockerfile: Dockerfile.hub
+      args:
+        VERSION: ${MOENITO_VERSION:-0.1.0}
+    container_name: moenito-hub
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777,noexec,nosuid,nodev
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "${MOENITO_BIND:-0.0.0.0}:${MOENITO_PORT:-8090}:8090"
+    environment:
+      MOENITO_PORT: "8090"
+      MOENITO_DATA_DIR: /data
+      MOENITO_COOKIE_SECURE: ${MOENITO_COOKIE_SECURE:-false}
+      MOENITO_TRUST_PROXY: ${MOENITO_TRUST_PROXY:-false}
+      MOENITO_ALLOWED_ORIGIN: ${MOENITO_ALLOWED_ORIGIN:-}
+      MOENITO_SESSION_TTL_HOURS: ${MOENITO_SESSION_TTL_HOURS:-168}
+      MOENITO_RETENTION_RAW_HOURS: ${MOENITO_RETENTION_RAW_HOURS:-24}
+      MOENITO_RETENTION_5M_DAYS: ${MOENITO_RETENTION_5M_DAYS:-7}
+      MOENITO_RETENTION_1H_DAYS: ${MOENITO_RETENTION_1H_DAYS:-30}
+      MOENITO_SECRET_KEY: ${MOENITO_SECRET_KEY:-}
+    volumes:
+      - moenito_data:/data
+    networks:
+      - moenito-net
+
+  agent:
+    profiles: ["agent"]
+    image: ghcr.io/zarevskaya/moenito-agent:${MOENITO_VERSION:-0.1.0}
+    build:
+      context: .
+      dockerfile: Dockerfile.agent
+      args:
+        VERSION: ${MOENITO_VERSION:-0.1.0}
+    container_name: moenito-agent
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      - hub
+    environment:
+      MOENITO_HUB_URL: ws://hub:8090/ws/agent
+      MOENITO_AGENT_TOKEN: ${MOENITO_AGENT_TOKEN:?Ajoutez MOENITO_AGENT_TOKEN dans .env}
+      MOENITO_HOSTNAME: ${MOENITO_HOSTNAME:-local}
+      MOENITO_INTERVAL_SEC: ${MOENITO_INTERVAL_SEC:-10}
+      MOENITO_DOCKER_HOST: ${MOENITO_DOCKER_HOST:-unix:///var/run/docker.sock}
+      MOENITO_DISABLE_DOCKER: ${MOENITO_DISABLE_DOCKER:-false}
+      HOST_PROC: /host/proc
+      HOST_SYS: /host/sys
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - moenito-net
+
+volumes:
+  moenito_data:
+
+networks:
+  moenito-net:
+    driver: bridge

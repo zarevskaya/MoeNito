@@ -1,0 +1,100 @@
+package handler
+
+import (
+	"errors"
+	"net/http"
+
+	"moenito/hub/internal/config"
+	"moenito/hub/internal/service"
+)
+
+type AuthHandler struct {
+	auth    *service.AuthService
+	cfg     *config.Config
+	version string
+	limiter *loginLimiter
+}
+
+func NewAuthHandler(auth *service.AuthService, cfg *config.Config, version string) *AuthHandler {
+	return &AuthHandler{auth: auth, cfg: cfg, version: version, limiter: newLoginLimiter()}
+}
+
+func (h *AuthHandler) Status(w http.ResponseWriter, r *http.Request) {
+	needsSetup, err := h.auth.NeedsSetup(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "Erreur interne")
+		return
+	}
+	var user any
+	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
+		if u, err := h.auth.Authenticate(r.Context(), c.Value); err == nil && u != nil {
+			user = u
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"needs_setup":   needsSetup,
+		"authenticated": user != nil,
+		"user":          user,
+		"version":       h.version,
+	})
+}
+
+func (h *AuthHandler) Setup(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := decodeJSON(r, &body, 8<<10); err != nil {
+		writeErr(w, http.StatusBadRequest, "Requête JSON invalide")
+		return
+	}
+	u, token, err := h.auth.SetupAdmin(r.Context(), body.Username, body.Password, clientIP(r, h.cfg.TrustProxy), r.UserAgent())
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrAlreadySetup):
+			writeErr(w, http.StatusConflict, "Le compte administrateur existe déjà")
+		case errors.Is(err, service.ErrWeakPassword):
+			writeErr(w, http.StatusBadRequest, "Le mot de passe doit contenir au moins 10 caractères")
+		case errors.Is(err, service.ErrInvalidUsername):
+			writeErr(w, http.StatusBadRequest, "Nom d'utilisateur invalide (2 à 48 caractères)")
+		default:
+			writeErr(w, http.StatusInternalServerError, "Création impossible")
+		}
+		return
+	}
+	setSessionCookie(w, r, h.cfg, token)
+	writeJSON(w, http.StatusCreated, map[string]any{"user": u})
+}
+
+func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r, h.cfg.TrustProxy)
+	if !h.limiter.allow(ip) {
+		writeErr(w, http.StatusTooManyRequests, "Trop de tentatives, réessayez dans 15 minutes")
+		return
+	}
+	var body struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := decodeJSON(r, &body, 8<<10); err != nil {
+		writeErr(w, http.StatusBadRequest, "Requête JSON invalide")
+		return
+	}
+	u, token, err := h.auth.Login(r.Context(), body.Username, body.Password, ip, r.UserAgent())
+	if err != nil {
+		h.limiter.fail(ip)
+		writeErr(w, http.StatusUnauthorized, "Identifiants incorrects")
+		return
+	}
+	h.limiter.reset(ip)
+	setSessionCookie(w, r, h.cfg, token)
+	writeJSON(w, http.StatusOK, map[string]any{"user": u})
+}
+
+func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
+		_ = h.auth.Logout(r.Context(), c.Value)
+	}
+	clearSessionCookie(w, r, h.cfg)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}

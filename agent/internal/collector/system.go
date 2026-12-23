@@ -1,0 +1,191 @@
+package collector
+
+import (
+	"context"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/shirou/gopsutil/v4/cpu"
+	"github.com/shirou/gopsutil/v4/disk"
+	"github.com/shirou/gopsutil/v4/host"
+	"github.com/shirou/gopsutil/v4/load"
+	"github.com/shirou/gopsutil/v4/mem"
+	gnet "github.com/shirou/gopsutil/v4/net"
+
+	"moenito/shared/model"
+)
+
+type HostMeta struct {
+	Hostname string
+	OS       string
+	Arch     string
+	Kernel   string
+	CPUCores int
+	MemTotal uint64
+}
+
+type SystemCollector struct {
+	mu          sync.Mutex
+	lastSample  time.Time
+	lastNetRx   uint64
+	lastNetTx   uint64
+	lastDiskRd  uint64
+	lastDiskWr  uint64
+	initialized bool
+}
+
+func NewSystemCollector() *SystemCollector {
+	return &SystemCollector{}
+}
+
+func (s *SystemCollector) HostInfo(ctx context.Context, fallbackHostname string) HostMeta {
+	info, _ := host.InfoWithContext(ctx)
+	vm, _ := mem.VirtualMemoryWithContext(ctx)
+	cores, _ := cpu.CountsWithContext(ctx, true)
+	if cores <= 0 {
+		cores = runtime.NumCPU()
+	}
+
+	m := HostMeta{
+		Hostname: fallbackHostname,
+		OS:       runtime.GOOS,
+		Arch:     runtime.GOARCH,
+		CPUCores: cores,
+	}
+	if info != nil {
+		if m.Hostname == "" && info.Hostname != "" {
+			m.Hostname = info.Hostname
+		}
+		if info.Platform != "" {
+			m.OS = strings.TrimSpace(info.Platform + " " + info.PlatformVersion)
+		}
+		m.Kernel = info.KernelVersion
+	}
+	if vm != nil {
+		m.MemTotal = vm.Total
+	}
+	return m
+}
+
+func (s *SystemCollector) Collect(ctx context.Context) model.SystemMetrics {
+	now := time.Now()
+	var out model.SystemMetrics
+
+	if pcts, err := cpu.PercentWithContext(ctx, 0, false); err == nil && len(pcts) > 0 {
+		out.CPUPct = pcts[0]
+	}
+
+	if vm, err := mem.VirtualMemoryWithContext(ctx); err == nil && vm != nil {
+		out.MemUsed = vm.Used
+		out.MemTotal = vm.Total
+		out.MemPct = vm.UsedPercent
+	}
+	if sw, err := mem.SwapMemoryWithContext(ctx); err == nil && sw != nil {
+		out.SwapUsed = sw.Used
+		out.SwapTotal = sw.Total
+	}
+	if avg, err := load.AvgWithContext(ctx); err == nil && avg != nil {
+		out.Load1 = avg.Load1
+		out.Load5 = avg.Load5
+		out.Load15 = avg.Load15
+	}
+	if up, err := host.UptimeWithContext(ctx); err == nil {
+		out.UptimeSec = up
+	}
+
+	// Partitions physiques pertinentes
+	if parts, err := disk.PartitionsWithContext(ctx, false); err == nil {
+		seenDev := make(map[string]struct{})
+		var maxPct float64
+		for _, p := range parts {
+			if shouldSkipFS(p.Fstype, p.Mountpoint) {
+				continue
+			}
+			if _, ok := seenDev[p.Device]; ok {
+				continue
+			}
+			seenDev[p.Device] = struct{}{}
+			u, err := disk.UsageWithContext(ctx, p.Mountpoint)
+			if err != nil || u == nil || u.Total == 0 {
+				continue
+			}
+			out.Disks = append(out.Disks, model.DiskStat{
+				Mount:   p.Mountpoint,
+				FS:      p.Fstype,
+				Total:   u.Total,
+				Used:    u.Used,
+				UsedPct: u.UsedPercent,
+			})
+			if u.UsedPercent > maxPct {
+				maxPct = u.UsedPercent
+			}
+		}
+		out.DiskUsedPct = maxPct
+	}
+
+	// Débits réseau & I/O disques calculés par delta depuis le dernier échantillon
+	var netRx, netTx uint64
+	if counters, err := gnet.IOCountersWithContext(ctx, true); err == nil {
+		for _, c := range counters {
+			if c.Name == "lo" || strings.HasPrefix(c.Name, "veth") || strings.HasPrefix(c.Name, "br-") || strings.HasPrefix(c.Name, "docker") {
+				continue
+			}
+			netRx += c.BytesRecv
+			netTx += c.BytesSent
+		}
+	}
+	var diskRd, diskWr uint64
+	if ioMap, err := disk.IOCountersWithContext(ctx); err == nil {
+		for name, c := range ioMap {
+			if strings.HasPrefix(name, "loop") || strings.HasPrefix(name, "ram") {
+				continue
+			}
+			diskRd += c.ReadBytes
+			diskWr += c.WriteBytes
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.initialized {
+		dt := now.Sub(s.lastSample).Seconds()
+		if dt > 0.1 {
+			if netRx >= s.lastNetRx {
+				out.NetRxBps = float64(netRx-s.lastNetRx) / dt
+			}
+			if netTx >= s.lastNetTx {
+				out.NetTxBps = float64(netTx-s.lastNetTx) / dt
+			}
+			if diskRd >= s.lastDiskRd {
+				out.DiskReadBps = float64(diskRd-s.lastDiskRd) / dt
+			}
+			if diskWr >= s.lastDiskWr {
+				out.DiskWriteBps = float64(diskWr-s.lastDiskWr) / dt
+			}
+		}
+	}
+	s.lastSample = now
+	s.lastNetRx = netRx
+	s.lastNetTx = netTx
+	s.lastDiskRd = diskRd
+	s.lastDiskWr = diskWr
+	s.initialized = true
+
+	return out
+}
+
+func shouldSkipFS(fsType, mount string) bool {
+	switch strings.ToLower(fsType) {
+	case "tmpfs", "devtmpfs", "proc", "sysfs", "cgroup", "cgroup2", "overlay", "squashfs",
+		"autofs", "mqueue", "hugetlbfs", "debugfs", "tracefs", "fusectl", "configfs", "pstore", "nsfs", "ramfs":
+		return true
+	}
+	for _, pfx := range []string{"/proc", "/sys", "/dev", "/run", "/var/lib/docker"} {
+		if mount == pfx || strings.HasPrefix(mount, pfx+"/") {
+			return true
+		}
+	}
+	return false
+}

@@ -1,0 +1,106 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	hubembed "moenito/hub"
+	"moenito/hub/internal/config"
+	"moenito/hub/internal/db"
+	"moenito/hub/internal/handler"
+	"moenito/hub/internal/hubstate"
+	"moenito/hub/internal/repository"
+	"moenito/hub/internal/service"
+	"moenito/hub/internal/service/notifiers"
+)
+
+var version = "0.1.0"
+
+func main() {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	cfg := config.Load()
+
+	sqlDB, err := db.Open(cfg.DBPath)
+	if err != nil {
+		logger.Error("failed to open sqlite", "path", cfg.DBPath, "error", err)
+		os.Exit(1)
+	}
+	defer sqlDB.Close()
+
+	if err := db.Migrate(sqlDB); err != nil {
+		logger.Error("database migration failed", "error", err)
+		os.Exit(1)
+	}
+
+	// Repositories
+	userRepo := repository.NewUserRepo(sqlDB)
+	sessionRepo := repository.NewSessionRepo(sqlDB)
+	agentRepo := repository.NewAgentRepo(sqlDB)
+	metricsRepo := repository.NewMetricsRepo(sqlDB)
+	alertRepo := repository.NewAlertRepo(sqlDB)
+	settingsRepo := repository.NewSettingsRepo(sqlDB)
+
+	_ = agentRepo.MarkAllOffline(context.Background())
+
+	// Live state & Event Bus
+	state := hubstate.NewRegistry()
+	bus := service.NewEventBus(logger)
+	bus.Register(notifiers.NewLogNotifier(logger))
+
+	// Services
+	authSvc := service.NewAuthService(userRepo, sessionRepo, cfg.SessionTTL)
+	agentSvc := service.NewAgentService(agentRepo, metricsRepo, state)
+	alertSvc := service.NewAlertService(alertRepo, agentRepo, bus)
+	ingestSvc := service.NewIngestService(agentRepo, metricsRepo, alertSvc, state, bus)
+	retentionSvc := service.NewRetentionService(metricsRepo, sessionRepo, alertSvc, cfg.RetentionRaw, cfg.Retention5m, cfg.Retention1h, logger)
+
+	webFS, err := hubembed.WebFS()
+	if err != nil {
+		logger.Warn("embedded web assets unavailable", "error", err)
+	}
+
+	router := handler.NewRouter(handler.RouterDeps{
+		Cfg:       cfg,
+		AuthSvc:   authSvc,
+		AuthH:     handler.NewAuthHandler(authSvc, cfg, version),
+		AgentH:    handler.NewAgentHandler(agentSvc, metricsRepo, cfg, version),
+		AlertH:    handler.NewAlertHandler(alertSvc),
+		SettingsH: handler.NewSettingsHandler(settingsRepo, state, cfg),
+		WSAgentH:  handler.NewWSAgentHandler(ingestSvc, cfg, logger),
+		WebFS:     webFS,
+	})
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	go bus.Run(ctx)
+	go retentionSvc.Run(ctx)
+
+	addr := fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port)
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	go func() {
+		logger.Info("starting moenito-hub", "version", version, "addr", addr, "db", cfg.DBPath)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			logger.Error("http server error", "error", err)
+			stop()
+		}
+	}()
+
+	<-ctx.Done()
+	logger.Info("shutting down moenito-hub")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(shutdownCtx)
+}

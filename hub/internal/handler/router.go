@@ -1,0 +1,106 @@
+package handler
+
+import (
+	"io/fs"
+	"net/http"
+	"path"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	chimw "github.com/go-chi/chi/v5/middleware"
+
+	"moenito/hub/internal/config"
+	"moenito/hub/internal/service"
+)
+
+type RouterDeps struct {
+	Cfg      *config.Config
+	AuthSvc  *service.AuthService
+	AuthH    *AuthHandler
+	AgentH   *AgentHandler
+	AlertH   *AlertHandler
+	SettingsH *SettingsHandler
+	WSAgentH *WSAgentHandler
+	WebFS    fs.FS
+}
+
+func NewRouter(d RouterDeps) http.Handler {
+	r := chi.NewRouter()
+	r.Use(chimw.Recoverer)
+	r.Use(securityHeaders)
+
+	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+
+	// Endpoint WebSocket dédié aux agents (authentifié par token dans le handshake hello)
+	r.Get("/ws/agent", d.WSAgentH.Handle)
+
+	// API REST v1
+	r.Route("/api/v1", func(api chi.Router) {
+		api.Use(csrfCheck(d.Cfg))
+
+		// Routes publiques auth
+		api.Get("/auth/status", d.AuthH.Status)
+		api.Post("/auth/setup", d.AuthH.Setup)
+		api.Post("/auth/login", d.AuthH.Login)
+		api.Post("/auth/logout", d.AuthH.Logout)
+
+		// Routes protégées
+		api.Group(func(priv chi.Router) {
+			priv.Use(requireAuth(d.AuthSvc))
+
+			priv.Get("/stream", d.SettingsH.StreamSSE)
+
+			priv.Get("/agents", d.AgentH.List)
+			priv.Post("/agents", d.AgentH.Create)
+			priv.Get("/agents/{id}", d.AgentH.Get)
+			priv.Patch("/agents/{id}", d.AgentH.Rename)
+			priv.Delete("/agents/{id}", d.AgentH.Delete)
+			priv.Get("/agents/{id}/metrics", d.AgentH.Metrics)
+			priv.Get("/agents/{id}/containers", d.AgentH.Containers)
+
+			priv.Get("/alerts/rules", d.AlertH.ListRules)
+			priv.Post("/alerts/rules", d.AlertH.CreateRule)
+			priv.Patch("/alerts/rules/{id}", d.AlertH.ToggleRule)
+			priv.Delete("/alerts/rules/{id}", d.AlertH.DeleteRule)
+			priv.Get("/alerts/events", d.AlertH.ListEvents)
+
+			priv.Get("/settings", d.SettingsH.Get)
+			priv.Put("/settings", d.SettingsH.Update)
+			priv.Post("/notifications/channels", d.SettingsH.SaveChannel)
+			priv.Delete("/notifications/channels/{id}", d.SettingsH.DeleteChannel)
+		})
+	})
+
+	// Frontend React embarqué (SPA fallback)
+	if d.WebFS != nil {
+		fileServer := http.FileServer(http.FS(d.WebFS))
+		r.NotFound(func(w http.ResponseWriter, req *http.Request) {
+			if strings.HasPrefix(req.URL.Path, "/api/") {
+				writeErr(w, http.StatusNotFound, "Route introuvable")
+				return
+			}
+			clean := strings.TrimPrefix(path.Clean(req.URL.Path), "/")
+			if clean != "" {
+				if f, err := d.WebFS.Open(clean); err == nil {
+					_ = f.Close()
+					fileServer.ServeHTTP(w, req)
+					return
+				}
+			}
+			indexBytes, err := fs.ReadFile(d.WebFS, "index.html")
+			if err != nil {
+				http.NotFound(w, req)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(indexBytes)
+		})
+	}
+
+	return r
+}
