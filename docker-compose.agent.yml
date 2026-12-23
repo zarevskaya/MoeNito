@@ -2,7 +2,7 @@ name: moenito-agent
 
 services:
   agent:
-    image: ghcr.io/zarevskaya/moenito-agent:${MOENITO_VERSION:-0.2.1}
+    image: ghcr.io/zarevskaya/moenito-agent:${MOENITO_VERSION:-0.2.2}
     # Pour construire localement : décommentez les lignes suivantes
     # build:
     #   context: .
@@ -23,6 +23,7 @@ services:
       HOST_PROC: /host/proc
       HOST_SYS: /host/sys
     volumes:
+      - /:/host/root:ro
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       - ${MOENITO_DISKS_PATH:-/srv}:/host/srv:ro,rslave

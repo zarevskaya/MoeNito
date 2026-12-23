@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Check, Copy, Pencil, Plus, Server, Trash2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, CheckCircle2, Copy, Pencil, Plus, Server, Trash2, X } from 'lucide-react';
 import { api, type Agent } from '../lib/api';
 import { fmtAgo } from '../lib/format';
 import { Badge, Button, Card, Input } from '../components/ui/Primitives';
@@ -7,8 +7,19 @@ import { Badge, Button, Card, Input } from '../components/ui/Primitives';
 export function NodesPage({ agents, onChanged }: { agents: Agent[]; onChanged: () => void }) {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
-  const [created, setCreated] = useState<{ name: string; token: string; compose: string } | null>(null);
+  const [created, setCreated] = useState<{ id: string; name: string; token: string; compose: string } | null>(null);
+  const [connectedNotice, setConnectedNotice] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  // Ferme automatiquement la fenêtre docker-compose dès que l'agent passe en ligne
+  useEffect(() => {
+    if (!created) return;
+    const match = agents.find((a) => a.id === created.id);
+    if (match && match.status === 'online') {
+      setConnectedNotice(`Serveur « ${created.name} » connecté avec succès !`);
+      setCreated(null);
+    }
+  }, [agents, created]);
 
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -16,7 +27,8 @@ export function NodesPage({ agents, onChanged }: { agents: Agent[]; onChanged: (
     setBusy(true);
     try {
       const res = await api.createAgent(name.trim());
-      setCreated({ name: res.agent.name, token: res.token, compose: res.compose_snippet });
+      setConnectedNotice(null);
+      setCreated({ id: res.agent.id, name: res.agent.name, token: res.token, compose: res.compose_snippet });
       setName('');
       onChanged();
     } finally {
@@ -66,17 +78,34 @@ export function NodesPage({ agents, onChanged }: { agents: Agent[]; onChanged: (
         </form>
       </Card>
 
+      {connectedNotice && (
+        <Card className="p-3.5 border-emerald-500/40 bg-emerald-500/10 flex items-center justify-between gap-2 text-sm text-emerald-600 dark:text-emerald-400">
+          <span className="flex items-center gap-2 font-medium">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            {connectedNotice}
+          </span>
+          <Button variant="ghost" size="sm" onClick={() => setConnectedNotice(null)}>
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </Card>
+      )}
+
       {created && (
         <Card className="p-5 border-violet-500/40 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold">Agent « {created.name} » créé</h2>
-              <p className="text-xs text-amber-500">Le token n’est affiché qu’une seule fois (stocké haché côté Hub).</p>
+              <h2 className="text-sm font-semibold">Agent « {created.name} » créé — en attente de connexion…</h2>
+              <p className="text-xs text-amber-500">Le token n’est affiché qu’une seule fois. Cette fenêtre se fermera automatiquement dès la connexion.</p>
             </div>
-            <Button variant="primary" size="sm" onClick={copyCompose}>
-              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              {copied ? 'Copié !' : 'Copier docker-compose.yml'}
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button variant="primary" size="sm" onClick={copyCompose}>
+                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? 'Copié !' : 'Copier docker-compose.yml'}
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setCreated(null)} title="Fermer">
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
           </div>
           <pre className="p-3 rounded-lg bg-zinc-950 text-zinc-200 text-xs font-mono overflow-x-auto border border-zinc-800">
             {created.compose}

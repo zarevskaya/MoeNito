@@ -124,7 +124,7 @@ func BuildAgentCompose(name, hubWSURL, token, version string) string {
 	}
 	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
 	if version == "" {
-		version = "0.2.1"
+		version = "0.2.2"
 	}
 	return fmt.Sprintf(`name: moenito-agent
 
@@ -146,6 +146,7 @@ services:
       # Pour utiliser docker-socket-proxy à la place du socket brut :
       # MOENITO_DOCKER_HOST: tcp://docker-socket-proxy:2375
     volumes:
+      - /:/host/root:ro
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       # Disques supplémentaires du serveur (ex. NAS / OpenMediaVault sous /srv) :

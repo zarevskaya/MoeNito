@@ -2,7 +2,9 @@ package collector
 
 import (
 	"context"
+	"os"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -95,11 +97,12 @@ func (s *SystemCollector) Collect(ctx context.Context) model.SystemMetrics {
 		out.UptimeSec = up
 	}
 
-	// Partitions physiques pertinentes (y compris disques montés sous /host/srv, /host/mnt, /host/media, /host/root)
+	// Partitions physiques pertinentes (OS via /host/root + disques montés sous /host/srv, /host/mnt, /host/media)
+	seenDev := make(map[string]struct{})
+	seenMount := make(map[string]struct{})
+	var maxPct float64
+
 	if parts, err := disk.PartitionsWithContext(ctx, true); err == nil {
-		seenDev := make(map[string]struct{})
-		seenMount := make(map[string]struct{})
-		var maxPct float64
 		for _, p := range parts {
 			if shouldSkipFS(p.Fstype, p.Mountpoint) {
 				continue
@@ -132,8 +135,36 @@ func (s *SystemCollector) Collect(ctx context.Context) model.SystemMetrics {
 				maxPct = u.UsedPercent
 			}
 		}
-		out.DiskUsedPct = maxPct
 	}
+
+	// Garantie de détection du disque OS (/) monté sur /host/root dans Docker
+	if _, hasRoot := seenMount["/"]; !hasRoot {
+		if st, err := os.Stat("/host/root"); err == nil && st.IsDir() {
+			if u, err := disk.UsageWithContext(ctx, "/host/root"); err == nil && u != nil && u.Total > 0 {
+				out.Disks = append(out.Disks, model.DiskStat{
+					Mount:   "/",
+					FS:      u.Fstype,
+					Total:   u.Total,
+					Used:    u.Used,
+					UsedPct: u.UsedPercent,
+				})
+				if u.UsedPercent > maxPct {
+					maxPct = u.UsedPercent
+				}
+			}
+		}
+	}
+
+	sort.Slice(out.Disks, func(i, j int) bool {
+		if out.Disks[i].Mount == "/" {
+			return true
+		}
+		if out.Disks[j].Mount == "/" {
+			return false
+		}
+		return out.Disks[i].Mount < out.Disks[j].Mount
+	})
+	out.DiskUsedPct = maxPct
 
 	// Débits réseau & I/O disques calculés par delta depuis le dernier échantillon
 	var netRx, netTx uint64
