@@ -126,7 +126,14 @@ COMMANDS = {
         "--with-new-pkgs",
         "-y",
     ],
-    "autoremove": ["apt-get", "-o", "DPkg::Lock::Timeout=60", "autoremove", "-y"],
+    "autoremove": [
+        "apt-get",
+        "-o", "DPkg::Lock::Timeout=60",
+        "-o", "Dpkg::Options::=--force-confdef",
+        "-o", "Dpkg::Options::=--force-confold",
+        "autoremove",
+        "-y",
+    ],
     "reboot": ["systemctl", "reboot"],
 }
 
@@ -313,10 +320,10 @@ def handle_fail2ban_configure(conn, params, env):
         if rc != 0:
             send_msg(conn, {"type": "done", "ok": False, "error": f"apt-get update a échoué (code {rc})"})
             return
-        rc = stream_cmd(conn, ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "fail2ban", "python3-systemd"], env)
+        rc = stream_cmd(conn, ["apt-get", "-o", "DPkg::Lock::Timeout=60", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "install", "-y", "fail2ban", "python3-systemd"], env)
         if rc != 0:
             send_msg(conn, {"type": "log", "line": "Nouvelle tentative sans python3-systemd..."})
-            rc = stream_cmd(conn, ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "fail2ban"], env)
+            rc = stream_cmd(conn, ["apt-get", "-o", "DPkg::Lock::Timeout=60", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "install", "-y", "fail2ban"], env)
             if rc != 0:
                 send_msg(conn, {"type": "done", "ok": False, "error": f"installation fail2ban échouée (code {rc})"})
                 return

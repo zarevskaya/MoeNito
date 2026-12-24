@@ -29,7 +29,7 @@ services:
       - docker-proxy-net
 
   agent:
-    image: ghcr.io/zarevskaya/moenito-agent:${MOENITO_VERSION:-0.8.5}
+    image: ghcr.io/zarevskaya/moenito-agent:${MOENITO_VERSION:-0.8.6}
     # Pour construire localement : décommentez les lignes suivantes
     # build:
     #   context: .
