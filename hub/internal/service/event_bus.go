@@ -48,7 +48,16 @@ func (b *EventBus) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			drainCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			for {
+				select {
+				case ev := <-b.queue:
+					b.dispatch(drainCtx, ev)
+				default:
+					return
+				}
+			}
 		case ev := <-b.queue:
 			b.dispatch(ctx, ev)
 		}

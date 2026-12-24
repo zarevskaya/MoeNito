@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
@@ -47,25 +48,31 @@ func Migrate(conn *sql.DB) error {
 		if err == nil {
 			continue
 		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("check migration %s: %w", m.name, err)
+		}
 		sqlBytes, err := fs.ReadFile(migrationsFS, "migrations/"+m.name)
 		if err != nil {
 			return err
 		}
-		tx, err := conn.Begin()
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(string(sqlBytes)); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("apply migration %s: %w", m.name, err)
-		}
-		if _, err := tx.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m.version, time.Now().Unix()); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
-		if err := tx.Commit(); err != nil {
+		if err := applyMigration(conn, m.version, m.name, string(sqlBytes)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func applyMigration(conn *sql.DB, version int, name, query string) error {
+	tx, err := conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(query); err != nil {
+		return fmt.Errorf("apply migration %s: %w", name, err)
+	}
+	if _, err := tx.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, version, time.Now().Unix()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

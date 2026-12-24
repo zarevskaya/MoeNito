@@ -51,10 +51,16 @@ func NewSecretCipher(dataDir, secretKey string) (*SecretCipher, error) {
 		return &SecretCipher{key: k}, nil
 	}
 	keyPath := filepath.Join(dataDir, ".secret.key")
-	if raw, err := os.ReadFile(keyPath); err == nil {
-		if key, decErr := base64.RawStdEncoding.DecodeString(strings.TrimSpace(string(raw))); decErr == nil && len(key) == 32 {
-			return &SecretCipher{key: key}, nil
+	raw, err := os.ReadFile(keyPath)
+	if err == nil {
+		key, decErr := base64.RawStdEncoding.DecodeString(strings.TrimSpace(string(raw)))
+		if decErr != nil || len(key) != 32 {
+			return nil, fmt.Errorf("fichier %s invalide ou corrompu (refus d'écrasement)", keyPath)
 		}
+		return &SecretCipher{key: key}, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("lecture %s impossible: %w", keyPath, err)
 	}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {

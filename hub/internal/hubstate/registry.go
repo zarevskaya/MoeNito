@@ -27,15 +27,18 @@ type Registry struct {
 	mu         sync.RWMutex
 	latest     map[string]*model.SystemMetrics
 	extensions map[string]map[string]json.RawMessage
+	containers map[string]int
 	online     map[string]bool
 	senders    map[string]agentSender
 	subs       map[chan []byte]struct{}
+	closed     bool
 }
 
 func NewRegistry() *Registry {
 	return &Registry{
 		latest:     make(map[string]*model.SystemMetrics),
 		extensions: make(map[string]map[string]json.RawMessage),
+		containers: make(map[string]int),
 		online:     make(map[string]bool),
 		senders:    make(map[string]agentSender),
 		subs:       make(map[chan []byte]struct{}),
@@ -85,14 +88,20 @@ func (r *Registry) SetExtension(agentID, name string, raw json.RawMessage) {
 		extsCopy[k] = v
 	}
 	sys := r.latest[agentID]
+	status := "offline"
+	if r.online[agentID] {
+		status = "online"
+	}
+	cnt := r.containers[agentID]
 	r.mu.Unlock()
 
 	r.Broadcast("metrics", LiveSnapshot{
 		AgentID:    agentID,
-		Status:     "online",
+		Status:     status,
 		TS:         time.Now().Unix(),
 		System:     sys,
 		Extensions: extsCopy,
+		Containers: cnt,
 	})
 }
 
@@ -112,8 +121,21 @@ func (r *Registry) UpdateLatest(agentID string, ts int64, sys model.SystemMetric
 	cp := sys
 	r.mu.Lock()
 	r.latest[agentID] = &cp
+	r.containers[agentID] = containersCount
 	if len(exts) > 0 {
-		r.extensions[agentID] = exts
+		if r.extensions[agentID] == nil {
+			r.extensions[agentID] = make(map[string]json.RawMessage, len(exts))
+		}
+		for k, v := range exts {
+			r.extensions[agentID][k] = v
+		}
+	}
+	var extsCopy map[string]json.RawMessage
+	if cur := r.extensions[agentID]; len(cur) > 0 {
+		extsCopy = make(map[string]json.RawMessage, len(cur))
+		for k, v := range cur {
+			extsCopy[k] = v
+		}
 	}
 	r.online[agentID] = true
 	r.mu.Unlock()
@@ -123,7 +145,7 @@ func (r *Registry) UpdateLatest(agentID string, ts int64, sys model.SystemMetric
 		Status:     "online",
 		TS:         ts,
 		System:     &cp,
-		Extensions: exts,
+		Extensions: extsCopy,
 		Containers: containersCount,
 	})
 }
@@ -152,6 +174,7 @@ func (r *Registry) Remove(agentID string) {
 	r.mu.Lock()
 	delete(r.latest, agentID)
 	delete(r.extensions, agentID)
+	delete(r.containers, agentID)
 	delete(r.online, agentID)
 	delete(r.senders, agentID)
 	r.mu.Unlock()
@@ -160,6 +183,11 @@ func (r *Registry) Remove(agentID string) {
 func (r *Registry) Subscribe() chan []byte {
 	ch := make(chan []byte, 32)
 	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		close(ch)
+		return ch
+	}
 	r.subs[ch] = struct{}{}
 	r.mu.Unlock()
 	return ch
@@ -167,9 +195,30 @@ func (r *Registry) Subscribe() chan []byte {
 
 func (r *Registry) Unsubscribe(ch chan []byte) {
 	r.mu.Lock()
-	delete(r.subs, ch)
+	_, ok := r.subs[ch]
+	if ok {
+		delete(r.subs, ch)
+	}
 	r.mu.Unlock()
-	close(ch)
+	if ok {
+		close(ch)
+	}
+}
+
+// Close ferme tous les abonnés SSE actifs pour débloquer http.Server.Shutdown immédiatement.
+func (r *Registry) Close() {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return
+	}
+	r.closed = true
+	subs := r.subs
+	r.subs = make(map[chan []byte]struct{})
+	r.mu.Unlock()
+	for ch := range subs {
+		close(ch)
+	}
 }
 
 func (r *Registry) Broadcast(eventName string, data any) {

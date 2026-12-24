@@ -30,22 +30,30 @@ func FormatTOTPURI(username, secret string) string {
 
 // VerifyTOTPCode valide un code 6 chiffres avec tolérance ±1 fenêtre de 30 s.
 func VerifyTOTPCode(secret, code string, now time.Time) bool {
+	_, ok := VerifyTOTPCodeWithStep(secret, code, now)
+	return ok
+}
+
+// VerifyTOTPCodeWithStep valide un code 6 chiffres et retourne le pas temporel (step) correspondant
+// afin de permettre la détection de rejeu (replay protection).
+func VerifyTOTPCodeWithStep(secret, code string, now time.Time) (int64, bool) {
 	code = strings.ReplaceAll(strings.TrimSpace(code), " ", "")
 	if len(code) != 6 {
-		return false
+		return 0, false
 	}
 	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ToUpper(strings.TrimSpace(secret)))
 	if err != nil || len(key) == 0 {
-		return false
+		return 0, false
 	}
 	step := now.Unix() / 30
 	for offset := int64(-1); offset <= 1; offset++ {
-		expected := computeTOTP(key, uint64(step+offset))
+		s := step + offset
+		expected := computeTOTP(key, uint64(s))
 		if subtle.ConstantTimeCompare([]byte(code), []byte(expected)) == 1 {
-			return true
+			return s, true
 		}
 	}
-	return false
+	return 0, false
 }
 
 func computeTOTP(key []byte, counter uint64) string {

@@ -288,7 +288,7 @@ func (s *AlertService) handleCondition(ctx context.Context, ru domain.AlertRule,
 		sev = "critical"
 	}
 	msg := formatAlertMessage(ag.Name, ru, val)
-	_, _ = s.repo.InsertEvent(ctx, domain.AlertEvent{
+	if _, err := s.repo.InsertEvent(ctx, domain.AlertEvent{
 		RuleID:      &rid,
 		AgentID:     ag.ID,
 		Severity:    sev,
@@ -298,7 +298,10 @@ func (s *AlertService) handleCondition(ctx context.Context, ru domain.AlertRule,
 		Threshold:   ru.Threshold,
 		Message:     msg,
 		TriggeredAt: now,
-	})
+	}); err != nil {
+		// Erreur SQLite ou conflit sur l'index partiel unique (déjà firing) : ne pas dupliquer la notification.
+		return
+	}
 	if s.bus != nil {
 		s.bus.Publish(domain.Event{
 			Type:      domain.EventAlertTriggered,

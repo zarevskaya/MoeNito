@@ -2,7 +2,7 @@ name: moenito
 
 services:
   hub:
-    image: ghcr.io/zarevskaya/moenito-hub:${MOENITO_VERSION:-0.8.4}
+    image: ghcr.io/zarevskaya/moenito-hub:${MOENITO_VERSION:-0.8.5}
     # Pour construire localement : décommentez les lignes suivantes
     # build:
     #   context: .
@@ -16,6 +16,8 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    pids_limit: 128
+    mem_limit: 256m
     ports:
       - "${MOENITO_BIND:-0.0.0.0}:${MOENITO_PORT:-8090}:8090"
     environment:
@@ -34,9 +36,37 @@ services:
     networks:
       - moenito-net
 
+  docker-socket-proxy:
+    profiles: ["agent"]
+    image: tecnativa/docker-socket-proxy:0.3.0
+    container_name: moenito-docker-proxy
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 64
+    mem_limit: 64m
+    environment:
+      CONTAINERS: 1
+      INFO: 1
+      PING: 1
+      POST: 0
+      ALLOW_START: 0
+      ALLOW_STOP: 0
+      ALLOW_RESTARTS: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker-proxy-net
+
   agent:
     profiles: ["agent"]
-    image: ghcr.io/zarevskaya/moenito-agent:${MOENITO_VERSION:-0.8.4}
+    image: ghcr.io/zarevskaya/moenito-agent:${MOENITO_VERSION:-0.8.5}
     # Pour construire localement : décommentez les lignes suivantes
     # build:
     #   context: .
@@ -48,27 +78,32 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    pids_limit: 64
+    mem_limit: 128m
     depends_on:
       - hub
+      - docker-socket-proxy
     environment:
       MOENITO_HUB_URL: ws://hub:8090/ws/agent
       MOENITO_AGENT_TOKEN: ${MOENITO_AGENT_TOKEN:?Ajoutez MOENITO_AGENT_TOKEN dans .env}
       MOENITO_HOSTNAME: ${MOENITO_HOSTNAME:-local}
       MOENITO_INTERVAL_SEC: ${MOENITO_INTERVAL_SEC:-10}
-      MOENITO_DOCKER_HOST: ${MOENITO_DOCKER_HOST:-unix:///var/run/docker.sock}
+      MOENITO_DOCKER_HOST: ${MOENITO_DOCKER_HOST:-tcp://docker-socket-proxy:2375}
       MOENITO_DISABLE_DOCKER: ${MOENITO_DISABLE_DOCKER:-false}
       HOST_PROC: /host/proc
       HOST_SYS: /host/sys
     volumes:
+      # Utilisé en lecture seule pour détecter les disques/pare-feu hôte ;
+      # vous pouvez restreindre aux seuls montages utiles si vous ne suivez pas les disques/pare-feu.
       - /:/host/root:ro,rslave
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       - /var/lib/dpkg:/host/var/lib/dpkg:ro
       - /var/lib/apt/lists:/host/var/lib/apt/lists:ro
       - /run/moenito:/run/moenito
-      - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
       - moenito-net
+      - docker-proxy-net
 
 volumes:
   moenito_data:
@@ -76,3 +111,6 @@ volumes:
 networks:
   moenito-net:
     driver: bridge
+  docker-proxy-net:
+    driver: bridge
+    internal: true

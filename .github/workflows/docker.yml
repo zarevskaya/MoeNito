@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   test:
@@ -18,13 +17,16 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
-      - run: cd shared && go test ./...
-      - run: cd agent && go test ./...
-      - run: cd hub && go test ./...
+      - run: cd shared && go test -race ./...
+      - run: cd agent && go test -race ./...
+      - run: cd hub && go test -race ./...
 
   build-and-push:
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -73,7 +75,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           build-args: |
-            VERSION=${{ steps.meta.outputs.version || '0.8.4' }}
+            VERSION=${{ steps.meta.outputs.version || '0.8.5' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.scope }}

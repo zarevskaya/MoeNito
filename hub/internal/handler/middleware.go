@@ -42,11 +42,19 @@ func decodeJSON(r *http.Request, dst any, maxBytes int64) error {
 
 func clientIP(r *http.Request, trustProxy bool) string {
 	if trustProxy {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			return strings.TrimSpace(strings.Split(xff, ",")[0])
+		// X-Real-IP est généralement écrasé par le reverse proxy de confiance.
+		if xr := strings.TrimSpace(r.Header.Get("X-Real-IP")); xr != "" {
+			return xr
 		}
-		if xr := r.Header.Get("X-Real-IP"); xr != "" {
-			return strings.TrimSpace(xr)
+		// Sur X-Forwarded-For, prendre la dernière entrée (ajoutée par le proxy de confiance),
+		// jamais la première qui est librement forgeable par le client.
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			parts := strings.Split(xff, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				if ip := strings.TrimSpace(parts[i]); ip != "" {
+					return ip
+				}
+			}
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -74,10 +82,6 @@ func csrfCheck(cfg *config.Config) func(http.Handler) http.Handler {
 				return
 			}
 			secFetch := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))
-			if strings.EqualFold(secFetch, "cross-site") {
-				writeErr(w, http.StatusForbidden, "Requête cross-site refusée")
-				return
-			}
 			origin := strings.TrimSpace(r.Header.Get("Origin"))
 			if origin == "" {
 				origin = strings.TrimSpace(r.Header.Get("Referer"))
@@ -92,11 +96,23 @@ func csrfCheck(cfg *config.Config) func(http.Handler) http.Handler {
 					next.ServeHTTP(w, r)
 					return
 				}
-				if !strings.EqualFold(u.Host, r.Host) {
+				if strings.EqualFold(secFetch, "cross-site") {
+					writeErr(w, http.StatusForbidden, "Requête cross-site refusée")
+					return
+				}
+				expectedScheme := "http"
+				if isHTTPS(r, cfg) {
+					expectedScheme = "https"
+				}
+				if !strings.EqualFold(u.Scheme, expectedScheme) || !strings.EqualFold(u.Host, r.Host) {
 					writeErr(w, http.StatusForbidden, "Origine refusée")
 					return
 				}
 				next.ServeHTTP(w, r)
+				return
+			}
+			if strings.EqualFold(secFetch, "cross-site") {
+				writeErr(w, http.StatusForbidden, "Requête cross-site refusée")
 				return
 			}
 			if strings.EqualFold(secFetch, "same-origin") || strings.EqualFold(r.Header.Get("X-Requested-With"), "MoeNito") {
@@ -171,15 +187,28 @@ func newLoginLimiter() *loginLimiter {
 	return &loginLimiter{attempts: make(map[string][]time.Time)}
 }
 
+const maxTrackedLimiterIPs = 5000
+
 func (l *loginLimiter) allow(ip string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
 	cut := now.Add(-15 * time.Minute)
-	if len(l.attempts) > 5000 {
+	if len(l.attempts) > maxTrackedLimiterIPs {
 		for k, times := range l.attempts {
 			if len(times) == 0 || !times[len(times)-1].After(cut) {
 				delete(l.attempts, k)
+			}
+		}
+		// Plafond strict en cas de flood d'IPs distinctes dans la fenêtre de 15 min.
+		if len(l.attempts) > maxTrackedLimiterIPs {
+			for k := range l.attempts {
+				if k != ip {
+					delete(l.attempts, k)
+					if len(l.attempts) <= maxTrackedLimiterIPs {
+						break
+					}
+				}
 			}
 		}
 	}
@@ -199,6 +228,12 @@ func (l *loginLimiter) allow(ip string) bool {
 
 func (l *loginLimiter) fail(ip string) {
 	l.mu.Lock()
+	if _, exists := l.attempts[ip]; !exists && len(l.attempts) >= maxTrackedLimiterIPs {
+		for k := range l.attempts {
+			delete(l.attempts, k)
+			break
+		}
+	}
 	l.attempts[ip] = append(l.attempts[ip], time.Now())
 	l.mu.Unlock()
 }

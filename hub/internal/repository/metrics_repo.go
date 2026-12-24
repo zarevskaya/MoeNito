@@ -33,21 +33,19 @@ func (r *MetricsRepo) ReplaceContainers(ctx context.Context, agentID string, lis
 	if err != nil {
 		return err
 	}
+	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, `DELETE FROM agent_containers WHERE agent_id = ?`, agentID); err != nil {
-		_ = tx.Rollback()
 		return err
 	}
 	stmt, err := tx.PrepareContext(ctx,
 		`INSERT INTO agent_containers (agent_id, container_id, name, image, state, status_text, health, cpu_pct, mem_used, mem_limit, net_rx_bps, net_tx_bps, started_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
-		_ = tx.Rollback()
 		return err
 	}
 	defer stmt.Close()
 	for _, c := range list {
 		if _, err := stmt.ExecContext(ctx, agentID, c.ID, c.Name, c.Image, c.State, c.Status, c.Health, c.CPUPct, c.MemUsed, c.MemLimit, c.NetRxBps, c.NetTxBps, c.StartedAt, now); err != nil {
-			_ = tx.Rollback()
 			return err
 		}
 	}
@@ -163,6 +161,7 @@ func (r *MetricsRepo) DownsampleAndPurge(ctx context.Context, now, rawCutoff, fi
 	if err != nil {
 		return err
 	}
+	defer func() { _ = tx.Rollback() }()
 	// 1) Agrégation 5m depuis raw (fenêtre incrémentale des 2 dernières heures)
 	fiveEnd := (now / 300) * 300
 	fiveStart := fiveEnd - 7200
@@ -176,10 +175,9 @@ func (r *MetricsRepo) DownsampleAndPurge(ctx context.Context, now, rawCutoff, fi
 		FROM metrics_raw
 		WHERE ts >= ? AND ts < ?
 		GROUP BY agent_id, b`, fiveStart, fiveEnd); err != nil {
-		_ = tx.Rollback()
 		return err
 	}
-	// 2) Agrégation 1h depuis 5m (fenêtre incrémentale des 6 dernières heures)
+	// 2) Agrégation 1h depuis 5m (moyennes pondérées par samples)
 	hourEnd := (now / 3600) * 3600
 	hourStart := hourEnd - 6*3600
 	if _, err := tx.ExecContext(ctx, `
@@ -187,25 +185,30 @@ func (r *MetricsRepo) DownsampleAndPurge(ctx context.Context, now, rawCutoff, fi
 		  (agent_id, bucket_ts, samples, cpu_pct_avg, cpu_pct_max, mem_pct_avg, mem_pct_max, mem_used_avg, load_1_avg, net_rx_bps_avg, net_tx_bps_avg, disk_read_avg, disk_write_avg, disk_used_max)
 		SELECT
 		  agent_id, (bucket_ts / 3600) * 3600 AS b, SUM(samples),
-		  AVG(cpu_pct_avg), MAX(cpu_pct_max), AVG(mem_pct_avg), MAX(mem_pct_max), CAST(AVG(mem_used_avg) AS INTEGER),
-		  AVG(load_1_avg), AVG(net_rx_bps_avg), AVG(net_tx_bps_avg), AVG(disk_read_avg), AVG(disk_write_avg), MAX(disk_used_max)
+		  SUM(cpu_pct_avg * samples) / NULLIF(SUM(samples), 0),
+		  MAX(cpu_pct_max),
+		  SUM(mem_pct_avg * samples) / NULLIF(SUM(samples), 0),
+		  MAX(mem_pct_max),
+		  CAST(SUM(mem_used_avg * samples) / NULLIF(SUM(samples), 0) AS INTEGER),
+		  SUM(load_1_avg * samples) / NULLIF(SUM(samples), 0),
+		  SUM(net_rx_bps_avg * samples) / NULLIF(SUM(samples), 0),
+		  SUM(net_tx_bps_avg * samples) / NULLIF(SUM(samples), 0),
+		  SUM(disk_read_avg * samples) / NULLIF(SUM(samples), 0),
+		  SUM(disk_write_avg * samples) / NULLIF(SUM(samples), 0),
+		  MAX(disk_used_max)
 		FROM metrics_5m
 		WHERE bucket_ts >= ? AND bucket_ts < ?
 		GROUP BY agent_id, b`, hourStart, hourEnd); err != nil {
-		_ = tx.Rollback()
 		return err
 	}
 	// 3) Purge des fenêtres expirées
 	if _, err := tx.ExecContext(ctx, `DELETE FROM metrics_raw WHERE ts < ?`, rawCutoff); err != nil {
-		_ = tx.Rollback()
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM metrics_5m WHERE bucket_ts < ?`, fiveMinCutoff); err != nil {
-		_ = tx.Rollback()
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM metrics_1h WHERE bucket_ts < ?`, oneHourCutoff); err != nil {
-		_ = tx.Rollback()
 		return err
 	}
 	return tx.Commit()

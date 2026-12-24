@@ -52,7 +52,16 @@ func (r *AlertRepo) UpsertRule(ctx context.Context, ru domain.AlertRule) error {
 		en = 1
 	}
 	_, err := r.db.ExecContext(ctx,
-		`INSERT OR REPLACE INTO alert_rules (id, agent_id, metric, operator, threshold, for_seconds, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO alert_rules (id, agent_id, metric, operator, threshold, for_seconds, enabled, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(id) DO UPDATE SET
+		   agent_id=excluded.agent_id,
+		   metric=excluded.metric,
+		   operator=excluded.operator,
+		   threshold=excluded.threshold,
+		   for_seconds=excluded.for_seconds,
+		   enabled=excluded.enabled,
+		   updated_at=excluded.updated_at`,
 		ru.ID, ru.AgentID, ru.Metric, ru.Operator, ru.Threshold, ru.ForSeconds, en, ru.CreatedAt, ru.UpdatedAt)
 	return err
 }

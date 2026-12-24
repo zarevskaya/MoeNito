@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -47,7 +48,9 @@ func main() {
 	osJobRepo := repository.NewOSJobRepo(sqlDB)
 	settingsRepo := repository.NewSettingsRepo(sqlDB)
 
-	_ = agentRepo.MarkAllOffline(context.Background())
+	if err := agentRepo.MarkAllOffline(context.Background()); err != nil {
+		logger.Warn("failed to mark agents offline at startup", "error", err)
+	}
 
 	// Live state & Event Bus
 	state := hubstate.NewRegistry()
@@ -89,8 +92,16 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	go bus.Run(ctx)
-	go retentionSvc.Run(ctx)
+	var bgWG sync.WaitGroup
+	bgWG.Add(2)
+	go func() {
+		defer bgWG.Done()
+		bus.Run(ctx)
+	}()
+	go func() {
+		defer bgWG.Done()
+		retentionSvc.Run(ctx)
+	}()
 
 	addr := fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port)
 	srv := &http.Server{
@@ -110,7 +121,11 @@ func main() {
 
 	<-ctx.Done()
 	logger.Info("shutting down moenito-hub")
+	state.Close()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_ = srv.Shutdown(shutdownCtx)
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		logger.Warn("http server shutdown incomplete", "error", err)
+	}
+	bgWG.Wait()
 }

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/argon2"
@@ -27,7 +28,13 @@ var (
 	ErrInvalidUsername    = errors.New("username must be 2 to 48 characters")
 	ErrTOTPRequired       = errors.New("totp code required")
 	ErrInvalidTOTP        = errors.New("invalid totp code")
+	ErrTOTPUnavailable    = errors.New("totp verification unavailable")
 )
+
+// Hash factice Argon2id (mêmes paramètres) utilisé lorsque l'utilisateur n'existe pas,
+// afin d'éviter toute énumération du nom d'utilisateur par canal temporel.
+var dummyArgon2Hash = fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+	argon2.Version, argonMemory, argonTime, argonThreads)
 
 const (
 	argonTime    uint32 = 3
@@ -37,11 +44,13 @@ const (
 )
 
 type AuthService struct {
-	users      *repository.UserRepo
-	sessions   *repository.SessionRepo
-	settings   *repository.SettingsRepo
-	cipher     *notifiers.SecretCipher
-	sessionTTL time.Duration
+	users        *repository.UserRepo
+	sessions     *repository.SessionRepo
+	settings     *repository.SettingsRepo
+	cipher       *notifiers.SecretCipher
+	sessionTTL   time.Duration
+	totpMu       sync.Mutex
+	lastTOTPStep int64
 }
 
 func NewAuthService(users *repository.UserRepo, sessions *repository.SessionRepo, ttl time.Duration, settings *repository.SettingsRepo, cipher *notifiers.SecretCipher) *AuthService {
@@ -92,14 +101,22 @@ func (s *AuthService) Login(ctx context.Context, username, password, totpCode, i
 	if err != nil {
 		return nil, "", err
 	}
-	if u == nil || !VerifyPassword(password, u.PasswordHash) {
+	if u == nil {
+		_ = VerifyPassword(password, dummyArgon2Hash)
 		return nil, "", ErrInvalidCredentials
 	}
-	if secret, enabled := s.getTOTPSecret(ctx); enabled {
+	if !VerifyPassword(password, u.PasswordHash) {
+		return nil, "", ErrInvalidCredentials
+	}
+	secret, enabled, err := s.getTOTPSecret(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	if enabled {
 		if strings.TrimSpace(totpCode) == "" {
 			return nil, "", ErrTOTPRequired
 		}
-		if !VerifyTOTPCode(secret, totpCode, time.Now()) {
+		if !s.verifyAndConsumeTOTP(ctx, secret, totpCode) {
 			return nil, "", ErrInvalidTOTP
 		}
 	}
@@ -136,8 +153,8 @@ func (s *AuthService) ChangePassword(ctx context.Context, currentPassword, newPa
 }
 
 func (s *AuthService) TOTPEnabled(ctx context.Context) bool {
-	_, enabled := s.getTOTPSecret(ctx)
-	return enabled
+	_, enabled, err := s.getTOTPSecret(ctx)
+	return err == nil && enabled
 }
 
 func (s *AuthService) BeginTOTPSetup(ctx context.Context) (secret, uri string, err error) {
@@ -181,7 +198,8 @@ func (s *AuthService) ConfirmTOTPEnable(ctx context.Context, code string) error 
 	if err != nil {
 		return errors.New("secret 2FA invalide")
 	}
-	if !VerifyTOTPCode(secret, code, time.Now()) {
+	step, ok := VerifyTOTPCodeWithStep(secret, code, time.Now())
+	if !ok {
 		return ErrInvalidTOTP
 	}
 	encFinal, err := s.cipher.Encrypt("admin_totp_secret", secret)
@@ -192,6 +210,12 @@ func (s *AuthService) ConfirmTOTPEnable(ctx context.Context, code string) error 
 	if err := s.settings.Set(ctx, "admin_totp_secret", encFinal, now); err != nil {
 		return err
 	}
+	s.totpMu.Lock()
+	if step > s.lastTOTPStep {
+		s.lastTOTPStep = step
+	}
+	s.totpMu.Unlock()
+	_ = s.settings.Set(ctx, "admin_totp_last_step", step, now)
 	_ = s.settings.Set(ctx, "admin_totp_pending", "", now)
 	return nil
 }
@@ -205,30 +229,65 @@ func (s *AuthService) DisableTOTP(ctx context.Context, password string) error {
 		return ErrInvalidCredentials
 	}
 	now := time.Now().Unix()
+	s.totpMu.Lock()
+	s.lastTOTPStep = 0
+	s.totpMu.Unlock()
+	_ = s.settings.Set(ctx, "admin_totp_last_step", int64(0), now)
 	_ = s.settings.Set(ctx, "admin_totp_pending", "", now)
 	return s.settings.Set(ctx, "admin_totp_secret", "", now)
 }
 
-func (s *AuthService) getTOTPSecret(ctx context.Context) (string, bool) {
+func (s *AuthService) verifyAndConsumeTOTP(ctx context.Context, secret, code string) bool {
+	s.totpMu.Lock()
+	defer s.totpMu.Unlock()
+
+	step, ok := VerifyTOTPCodeWithStep(secret, code, time.Now())
+	if !ok {
+		return false
+	}
+	lastStep := s.lastTOTPStep
+	if s.settings != nil {
+		if all, err := s.settings.GetAll(ctx); err == nil {
+			if raw, exists := all["admin_totp_last_step"]; exists {
+				var persisted int64
+				if json.Unmarshal(raw, &persisted) == nil && persisted > lastStep {
+					lastStep = persisted
+				}
+			}
+		}
+	}
+	if step <= lastStep {
+		return false
+	}
+	s.lastTOTPStep = step
+	if s.settings != nil {
+		_ = s.settings.Set(ctx, "admin_totp_last_step", step, time.Now().Unix())
+	}
+	return true
+}
+
+func (s *AuthService) getTOTPSecret(ctx context.Context) (string, bool, error) {
 	if s.settings == nil || s.cipher == nil {
-		return "", false
+		return "", false, nil
 	}
 	all, err := s.settings.GetAll(ctx)
 	if err != nil {
-		return "", false
+		return "", false, fmt.Errorf("%w: %v", ErrTOTPUnavailable, err)
 	}
 	var enc string
 	if raw, ok := all["admin_totp_secret"]; ok {
-		_ = json.Unmarshal(raw, &enc)
+		if uerr := json.Unmarshal(raw, &enc); uerr != nil {
+			return "", false, fmt.Errorf("%w: invalid stored secret", ErrTOTPUnavailable)
+		}
 	}
 	if strings.TrimSpace(enc) == "" {
-		return "", false
+		return "", false, nil
 	}
 	secret, err := s.cipher.Decrypt("admin_totp_secret", enc)
 	if err != nil || strings.TrimSpace(secret) == "" {
-		return "", false
+		return "", false, fmt.Errorf("%w: cannot decrypt secret", ErrTOTPUnavailable)
 	}
-	return secret, true
+	return secret, true, nil
 }
 
 func (s *AuthService) Authenticate(ctx context.Context, rawToken string) (*domain.User, error) {
@@ -296,7 +355,7 @@ func HashPassword(password string) (string, error) {
 
 func VerifyPassword(password, encoded string) bool {
 	parts := strings.Split(encoded, "$")
-	if len(parts) != 6 || parts[1] != "argon2id" {
+	if len(parts) != 6 || parts[1] != "argon2id" || parts[2] != fmt.Sprintf("v=%d", argon2.Version) {
 		return false
 	}
 	var m, t uint32
@@ -304,12 +363,15 @@ func VerifyPassword(password, encoded string) bool {
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil {
 		return false
 	}
+	if m < 1024 || m > 512*1024 || t < 1 || t > 16 || p < 1 || p > 16 {
+		return false
+	}
 	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
-	if err != nil {
+	if err != nil || len(salt) == 0 {
 		return false
 	}
 	expected, err := base64.RawStdEncoding.DecodeString(parts[5])
-	if err != nil {
+	if err != nil || len(expected) == 0 {
 		return false
 	}
 	got := argon2.IDKey([]byte(password), salt, t, m, p, uint32(len(expected)))

@@ -295,7 +295,16 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data.error || `Erreur HTTP ${res.status}`) as Error & { totpRequired?: boolean };
+    if (
+      res.status === 401 &&
+      !url.startsWith('/api/v1/auth/login') &&
+      !url.startsWith('/api/v1/auth/password') &&
+      !url.startsWith('/api/v1/auth/totp/')
+    ) {
+      window.dispatchEvent(new Event('moenito:unauthorized'));
+    }
+    const err = new Error(data.error || `Erreur HTTP ${res.status}`) as Error & { totpRequired?: boolean; status?: number };
+    err.status = res.status;
     if (data.totp_required) err.totpRequired = true;
     throw err;
   }

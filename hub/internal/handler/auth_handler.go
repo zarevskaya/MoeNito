@@ -83,6 +83,10 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	u, token, err := h.auth.Login(r.Context(), body.Username, body.Password, body.TOTPCode, ip, r.UserAgent())
 	if err != nil {
+		if errors.Is(err, service.ErrTOTPUnavailable) {
+			writeErr(w, http.StatusServiceUnavailable, "Vérification 2FA indisponible")
+			return
+		}
 		if errors.Is(err, service.ErrTOTPRequired) {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{
 				"error":         "Code 2FA requis",
@@ -147,7 +151,7 @@ func (h *AuthHandler) TOTPStatus(w http.ResponseWriter, r *http.Request) {
 func (h *AuthHandler) TOTPSetup(w http.ResponseWriter, r *http.Request) {
 	secret, uri, err := h.auth.BeginTOTPSetup(r.Context())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeErr(w, http.StatusInternalServerError, "Configuration 2FA impossible")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"secret": secret, "uri": uri})

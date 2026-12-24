@@ -3,11 +3,13 @@ import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import './index.css';
 
-// Recharge proprement l'application dès qu'un nouveau Service Worker prend le relais après une mise à jour
+// Recharge proprement l'application uniquement lorsqu'un nouveau Service Worker remplace un ancien contrôleur
+// (jamais lors de la toute première installation via clientsClaim).
 if ('serviceWorker' in navigator) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
   let refreshing = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (refreshing) return;
+    if (!hadController || refreshing) return;
     refreshing = true;
     window.location.reload();
   });

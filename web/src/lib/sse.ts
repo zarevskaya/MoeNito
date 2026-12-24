@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import type { OSUpdatesInfo, SecurityInfo, SystemMetrics } from './api';
+import { api, type OSUpdatesInfo, type SecurityInfo, type SystemMetrics } from './api';
 
 export interface LiveMetricsEvent {
   agent_id: string;
@@ -41,12 +41,14 @@ export function useLiveStream(
     let es: EventSource | null = null;
     let closed = false;
     let hadError = false;
+    let consecutiveErrors = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const connect = () => {
       if (closed) return;
       es = new EventSource('/api/v1/stream', { withCredentials: true });
       es.onopen = () => {
+        consecutiveErrors = 0;
         if (hadError) {
           hadError = false;
           onReconnect?.();
@@ -82,9 +84,28 @@ export function useLiveStream(
       });
       es.onerror = () => {
         hadError = true;
+        consecutiveErrors += 1;
         es?.close();
-        if (!closed) {
-          timer = setTimeout(connect, 3000);
+        if (closed) return;
+        const schedule = () => {
+          if (closed) return;
+          const delay = Math.min(30000, 3000 * Math.pow(2, Math.min(consecutiveErrors - 1, 4)));
+          timer = setTimeout(connect, delay);
+        };
+        if (consecutiveErrors >= 2) {
+          api
+            .authStatus()
+            .then((st) => {
+              if (closed) return;
+              if (!st.authenticated) {
+                window.dispatchEvent(new Event('moenito:unauthorized'));
+                return;
+              }
+              schedule();
+            })
+            .catch(() => schedule());
+        } else {
+          schedule();
         }
       };
     };

@@ -113,6 +113,30 @@ export function App() {
     }
   }, [agents, rebootingAgent]);
 
+  const clearSessionState = useCallback(() => {
+    setSelectedAgentId(null);
+    setAgents([]);
+    setJobsByAgent({});
+    setFiringCount(0);
+    setActiveChannelsCount(0);
+    setModalJobAgentId(null);
+    setRebootingAgent(null);
+    setRebootConfirm(null);
+  }, []);
+
+  useEffect(() => {
+    const onUnauthorized = () => {
+      clearSessionState();
+      setAuth((prev) => ({
+        needs_setup: prev?.needs_setup ?? false,
+        authenticated: false,
+        version: prev?.version ?? 'dev',
+      }));
+    };
+    window.addEventListener('moenito:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('moenito:unauthorized', onUnauthorized);
+  }, [clearSessionState]);
+
   const loadAuth = useCallback(async () => {
     try {
       const st = await api.authStatus();
@@ -415,9 +439,14 @@ export function App() {
       dark={dark}
       onToggleTheme={toggleDarkQuick}
       onLogout={async () => {
-        await api.logout();
-        setSelectedAgentId(null);
-        loadAuth();
+        try {
+          await api.logout();
+        } catch {
+          // ignore network error on logout
+        } finally {
+          clearSessionState();
+          loadAuth();
+        }
       }}
       version={auth.version || 'dev'}
       instanceName={uiPrefs.instance_name}
