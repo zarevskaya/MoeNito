@@ -14,7 +14,7 @@ Conçue pour un usage personnel ou homelab (**un seul compte administrateur**), 
 - **Sécurité & réseau (optionnel)** : détection du pare-feu (UFW, firewalld, nftables, iptables), analyse des ports ouverts et de leur niveau de risque, état et configuration simplifiée de **Fail2ban**.
 - **Santé matérielle & diagnostic (optionnel)** : températures CPU/matériel, état SMART des disques, Top 5 des processus (CPU/RAM) et état des services système clés.
 - **Alertes & notifications** : seuils personnalisables (CPU, RAM, disque, température, serveur hors ligne, conteneurs arrêtés, mises à jour de sécurité, Fail2ban) avec envoi vers **Gotify**, **ntfy** ou **Webhook**.
-- **Sécurité du compte & sauvegardes** : mot de passe modifiable, double authentification (2FA) optionnelle, export de la configuration et sauvegarde de la base de données en 1 clic.
+- **Sécurité du compte & sauvegardes** : mot de passe modifiable, double authentification (2FA) optionnelle, sauvegarde/restauration chiffrée de la configuration (`.moenito` protégé par mot de passe : serveurs, règles d’alerte, réglages et secrets des canaux) et sauvegarde à chaud de la base SQLite en 1 clic.
 
 > Tous les modules avancés (Sécurité, Températures/SMART, Processus, Services) peuvent être activés ou masqués individuellement dans **Paramètres**.
 
@@ -146,6 +146,7 @@ MoeNito est conçu pour rester simple tout en protégeant votre infrastructure :
 
 - **Authentification & 2FA** : l’interface est protégée par un compte administrateur unique et vous pouvez activer la double authentification (2FA par application d’authentification) dans **Paramètres**.
 - **Chiffrement des secrets** : vos jetons de notification (Gotify, Webhook…) sont chiffrés en base grâce à la clé `MOENITO_SECRET_KEY` configurée dans `.env`.
+- **Sauvegardes chiffrées (`.moenito`)** : l’export de configuration est obligatoirement chiffré par mot de passe (**AES-256-GCM + Argon2id**) et permet de restaurer à l’identique vos serveurs (avec reconnexion automatique des agents), règles d’alerte, réglages et secrets de canaux.
 - **Agent en lecture seule** : le conteneur Agent fonctionne sans privilèges (`read_only`, `cap_drop: ALL`) et ne peut pas modifier votre serveur. Chaque agent dispose de son propre jeton unique pour communiquer avec le Hub.
 - **Service compagnon `moenito-updater` encadré** : s’il est installé pour les mises à jour système, Fail2ban ou SMART, il n’autorise qu’une liste stricte d’actions prédéfinies (mises à jour `apt`, redémarrage, configuration Fail2ban, lecture SMART) et refuse toute autre commande.
 

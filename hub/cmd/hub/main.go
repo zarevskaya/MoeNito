@@ -97,7 +97,7 @@ func main() {
 		AgentH:    handler.NewAgentHandler(agentSvc, cfg, version),
 		AlertH:    handler.NewAlertHandler(alertSvc),
 		OSUpdateH: handler.NewOSUpdateHandler(osUpdateSvc),
-		SettingsH: handler.NewSettingsHandler(settingsRepo, alertSvc, sqlDB, state, cfg, notifCipher, chanDispatcher),
+		SettingsH: handler.NewSettingsHandler(settingsRepo, agentRepo, alertSvc, sqlDB, state, cfg, notifCipher, chanDispatcher),
 		WSAgentH:  handler.NewWSAgentHandler(ingestSvc, osUpdateSvc, state, cfg, logger),
 		WebFS:     webFS,
 	})

@@ -44,6 +44,7 @@ var allowedSettingKeys = map[string]bool{
 
 type SettingsHandler struct {
 	repo       *repository.SettingsRepo
+	agents     *repository.AgentRepo
 	alerts     *service.AlertService
 	db         *sql.DB
 	state      *hubstate.Registry
@@ -53,8 +54,45 @@ type SettingsHandler struct {
 	backupMu   sync.Mutex
 }
 
-func NewSettingsHandler(repo *repository.SettingsRepo, alerts *service.AlertService, db *sql.DB, state *hubstate.Registry, cfg *config.Config, cipher *notifiers.SecretCipher, dispatcher *notifiers.ChannelDispatcher) *SettingsHandler {
-	return &SettingsHandler{repo: repo, alerts: alerts, db: db, state: state, cfg: cfg, cipher: cipher, dispatcher: dispatcher}
+func NewSettingsHandler(repo *repository.SettingsRepo, agents *repository.AgentRepo, alerts *service.AlertService, db *sql.DB, state *hubstate.Registry, cfg *config.Config, cipher *notifiers.SecretCipher, dispatcher *notifiers.ChannelDispatcher) *SettingsHandler {
+	return &SettingsHandler{repo: repo, agents: agents, alerts: alerts, db: db, state: state, cfg: cfg, cipher: cipher, dispatcher: dispatcher}
+}
+
+type exportedAgent struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	TokenHash    string   `json:"token_hash"`
+	TokenPrefix  string   `json:"token_prefix"`
+	Hostname     string   `json:"hostname,omitempty"`
+	OS           string   `json:"os,omitempty"`
+	Arch         string   `json:"arch,omitempty"`
+	Kernel       string   `json:"kernel,omitempty"`
+	CPUCores     int      `json:"cpu_cores,omitempty"`
+	MemTotal     uint64   `json:"mem_total,omitempty"`
+	AgentVersion string   `json:"agent_version,omitempty"`
+	Capabilities []string `json:"capabilities,omitempty"`
+	CreatedAt    int64    `json:"created_at,omitempty"`
+}
+
+type exportedChannel struct {
+	ID        string   `json:"id"`
+	Kind      string   `json:"kind"`
+	Name      string   `json:"name"`
+	Enabled   bool     `json:"enabled"`
+	Config    string   `json:"config_json"`
+	HasSecret bool     `json:"has_secret"`
+	Secret    string   `json:"secret,omitempty"`
+	Events    []string `json:"events"`
+	CreatedAt int64    `json:"created_at"`
+	UpdatedAt int64    `json:"updated_at"`
+}
+
+type configBackupPayload struct {
+	ExportedAt string                     `json:"exported_at"`
+	Settings   map[string]json.RawMessage `json:"settings"`
+	Agents     []exportedAgent            `json:"agents"`
+	AlertRules []domain.AlertRule         `json:"alert_rules"`
+	Channels   []exportedChannel          `json:"channels"`
 }
 
 func (h *SettingsHandler) Get(w http.ResponseWriter, r *http.Request) {
@@ -102,45 +140,134 @@ func (h *SettingsHandler) Update(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *SettingsHandler) ExportConfig(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Password string `json:"password"`
+	}
+	if err := decodeJSON(r, &req, 4<<10); err != nil {
+		writeErr(w, http.StatusBadRequest, "Requête JSON invalide")
+		return
+	}
+	if len(req.Password) < backupMinPasswordLen {
+		writeErr(w, http.StatusBadRequest, "Le mot de passe de sauvegarde doit contenir au moins 8 caractères")
+		return
+	}
+
 	all, err := h.repo.GetAll(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "Export impossible")
 		return
 	}
 	stripInternalSettings(all)
-	channels, _ := h.repo.ListChannels(r.Context())
+
+	channelsWithSec, _ := h.repo.ListChannelsWithSecrets(r.Context())
+	exportedChannels := make([]exportedChannel, 0, len(channelsWithSec))
+	for _, item := range channelsWithSec {
+		ec := exportedChannel{
+			ID:        item.Channel.ID,
+			Kind:      item.Channel.Kind,
+			Name:      item.Channel.Name,
+			Enabled:   item.Channel.Enabled,
+			Config:    item.Channel.Config,
+			HasSecret: item.Channel.HasSecret,
+			Events:    item.Channel.Events,
+			CreatedAt: item.Channel.CreatedAt,
+			UpdatedAt: item.Channel.UpdatedAt,
+		}
+		if item.SecretEnc != "" && h.cipher != nil {
+			if plain, err := h.cipher.Decrypt(item.Channel.ID, item.SecretEnc); err == nil {
+				ec.Secret = plain
+			} else {
+				slog.Warn("config export channel secret decrypt failed", "id", item.Channel.ID, "error", err)
+			}
+		}
+		exportedChannels = append(exportedChannels, ec)
+	}
+
 	var rules []domain.AlertRule
 	if h.alerts != nil {
 		rules, _ = h.alerts.ListRules(r.Context())
 	}
-	payload := map[string]any{
-		"exported_at": time.Now().UTC().Format(time.RFC3339),
-		"settings":    all,
-		"alert_rules": rules,
-		"channels":    channels,
+	exportedAgents := make([]exportedAgent, 0)
+	if h.agents != nil {
+		if list, err := h.agents.List(r.Context()); err == nil {
+			for _, a := range list {
+				exportedAgents = append(exportedAgents, exportedAgent{
+					ID:           a.ID,
+					Name:         a.Name,
+					TokenHash:    a.TokenHash,
+					TokenPrefix:  a.TokenPrefix,
+					Hostname:     a.Hostname,
+					OS:           a.OS,
+					Arch:         a.Arch,
+					Kernel:       a.Kernel,
+					CPUCores:     a.CPUCores,
+					MemTotal:     a.MemTotal,
+					AgentVersion: a.AgentVersion,
+					Capabilities: a.Capabilities,
+					CreatedAt:    a.CreatedAt,
+				})
+			}
+		}
 	}
+
+	payload := configBackupPayload{
+		ExportedAt: time.Now().UTC().Format(time.RFC3339),
+		Settings:   all,
+		Agents:     exportedAgents,
+		AlertRules: rules,
+		Channels:   exportedChannels,
+	}
+	plainJSON, err := json.Marshal(payload)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "Sérialisation impossible")
+		return
+	}
+	defer zeroBytes(plainJSON)
+
+	env, err := encryptBackupPayload(plainJSON, req.Password)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="moenito-config-%s.json"`, time.Now().Format("20060102-150405")))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="moenito-backup-%s.moenito"`, time.Now().Format("20060102-150405")))
 	w.WriteHeader(http.StatusOK)
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	_ = enc.Encode(payload)
+	_ = enc.Encode(env)
 }
 
 func (h *SettingsHandler) ImportConfig(w http.ResponseWriter, r *http.Request) {
-	var payload struct {
-		ExportedAt string                       `json:"exported_at"`
-		Settings   map[string]any               `json:"settings"`
-		AlertRules []domain.AlertRule           `json:"alert_rules"`
-		Channels   []domain.NotificationChannel `json:"channels"`
+	var req struct {
+		Password string                   `json:"password"`
+		Backup   *encryptedBackupEnvelope `json:"backup"`
 	}
-	if err := decodeJSON(r, &payload, 512<<10); err != nil {
-		writeErr(w, http.StatusBadRequest, "Fichier JSON invalide")
+	if err := decodeJSON(r, &req, 2<<20); err != nil {
+		writeErr(w, http.StatusBadRequest, "Fichier de sauvegarde JSON invalide")
 		return
 	}
-	if payload.Settings == nil && payload.AlertRules == nil && payload.Channels == nil {
-		writeErr(w, http.StatusBadRequest, "Le fichier JSON ne contient aucune configuration MoeNito")
+	plainJSON, err := decryptBackupPayload(req.Backup, req.Password)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	defer zeroBytes(plainJSON)
+
+	var payload struct {
+		ExportedAt string             `json:"exported_at"`
+		Settings   map[string]any     `json:"settings"`
+		Agents     []exportedAgent    `json:"agents"`
+		AlertRules []domain.AlertRule `json:"alert_rules"`
+		Channels   []exportedChannel  `json:"channels"`
+	}
+	if err := json.Unmarshal(plainJSON, &payload); err != nil {
+		writeErr(w, http.StatusBadRequest, "Contenu de sauvegarde invalide")
+		return
+	}
+	if payload.Settings == nil && payload.Agents == nil && payload.AlertRules == nil && payload.Channels == nil {
+		writeErr(w, http.StatusBadRequest, "Le fichier ne contient aucune configuration MoeNito")
 		return
 	}
 
@@ -156,6 +283,70 @@ func (h *SettingsHandler) ImportConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		settingsImported++
+	}
+
+	agentsImported := 0
+	agentsSkipped := 0
+	if h.agents != nil {
+		for _, ag := range payload.Agents {
+			id := strings.TrimSpace(ag.ID)
+			name := strings.TrimSpace(ag.Name)
+			tokenHash := strings.TrimSpace(ag.TokenHash)
+			if id == "" || len(id) > 64 || name == "" || len(name) > 64 || len(tokenHash) != 64 {
+				agentsSkipped++
+				continue
+			}
+			if _, err := hex.DecodeString(tokenHash); err != nil {
+				agentsSkipped++
+				continue
+			}
+			if existing, err := h.agents.GetByID(r.Context(), id); err != nil || existing != nil {
+				agentsSkipped++
+				continue
+			}
+			if existing, err := h.agents.GetByTokenHash(r.Context(), tokenHash); err != nil || existing != nil {
+				agentsSkipped++
+				continue
+			}
+			tokenPrefix := strings.TrimSpace(ag.TokenPrefix)
+			if tokenPrefix == "" {
+				tokenPrefix = "mnt_…"
+			}
+			caps := ag.Capabilities
+			if caps == nil {
+				caps = []string{}
+			}
+			createdAt := ag.CreatedAt
+			if createdAt <= 0 {
+				createdAt = now
+			}
+			status := "pending"
+			if strings.TrimSpace(ag.Hostname) != "" {
+				status = "offline"
+			}
+			if err := h.agents.Create(r.Context(), domain.Agent{
+				ID:           id,
+				Name:         name,
+				TokenHash:    tokenHash,
+				TokenPrefix:  tokenPrefix,
+				Hostname:     strings.TrimSpace(ag.Hostname),
+				OS:           strings.TrimSpace(ag.OS),
+				Arch:         strings.TrimSpace(ag.Arch),
+				Kernel:       strings.TrimSpace(ag.Kernel),
+				CPUCores:     ag.CPUCores,
+				MemTotal:     ag.MemTotal,
+				AgentVersion: strings.TrimSpace(ag.AgentVersion),
+				Capabilities: caps,
+				Status:       status,
+				CreatedAt:    createdAt,
+				UpdatedAt:    now,
+			}); err != nil {
+				slog.Error("config import agent failed", "id", id, "error", err)
+				agentsSkipped++
+				continue
+			}
+			agentsImported++
+		}
 	}
 
 	rulesImported := 0
@@ -227,17 +418,33 @@ func (h *SettingsHandler) ImportConfig(w http.ResponseWriter, r *http.Request) {
 				createdAt = now
 			}
 		}
-		needSecret := (ch.HasSecret || ch.Kind == "gotify") && existingSecretEnc == ""
+		secretEnc := existingSecretEnc
+		if plainSecret := strings.TrimSpace(ch.Secret); plainSecret != "" && h.cipher != nil {
+			if enc, err := h.cipher.Encrypt(ch.ID, plainSecret); err == nil {
+				secretEnc = enc
+			} else {
+				slog.Error("config import channel secret encrypt failed", "id", ch.ID, "error", err)
+			}
+		}
+		needSecret := (ch.HasSecret || ch.Kind == "gotify") && secretEnc == ""
 		if needSecret {
 			channelsNeedSecret++
 			if ch.Kind == "gotify" {
 				ch.Enabled = false
 			}
 		}
-		ch.HasSecret = existingSecretEnc != ""
-		ch.CreatedAt = createdAt
-		ch.UpdatedAt = now
-		if err := h.repo.SaveChannel(r.Context(), ch, existingSecretEnc); err != nil {
+		domCh := domain.NotificationChannel{
+			ID:        ch.ID,
+			Kind:      ch.Kind,
+			Name:      ch.Name,
+			Enabled:   ch.Enabled,
+			Config:    ch.Config,
+			HasSecret: secretEnc != "",
+			Events:    ch.Events,
+			CreatedAt: createdAt,
+			UpdatedAt: now,
+		}
+		if err := h.repo.SaveChannel(r.Context(), domCh, secretEnc); err != nil {
 			slog.Error("config import channel failed", "id", ch.ID, "error", err)
 			channelsSkipped++
 			continue
@@ -248,6 +455,8 @@ func (h *SettingsHandler) ImportConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":                   true,
 		"settings_imported":    settingsImported,
+		"agents_imported":      agentsImported,
+		"agents_skipped":       agentsSkipped,
 		"rules_imported":       rulesImported,
 		"rules_skipped":        rulesSkipped,
 		"channels_imported":    channelsImported,

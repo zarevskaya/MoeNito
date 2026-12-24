@@ -511,6 +511,7 @@ export function App() {
           securityConfig={securityConfig}
           onSecurityConfigChange={setSecurityConfig}
           onConfigImported={() => {
+            void loadAgents();
             void loadSettings();
             void loadFiring();
           }}

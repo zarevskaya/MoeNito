@@ -17,9 +17,10 @@ import (
 	"moenito/hub/internal/hubstate"
 	"moenito/hub/internal/repository"
 	"moenito/hub/internal/service"
+	"moenito/hub/internal/service/notifiers"
 )
 
-func newTestSettingsHandler(t *testing.T) (*SettingsHandler, *repository.SettingsRepo, *service.AlertService, string) {
+func newTestSettingsHandler(t *testing.T) (*SettingsHandler, *repository.SettingsRepo, *repository.AgentRepo, *service.AlertService, *notifiers.SecretCipher, string) {
 	t.Helper()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "moenito.db")
@@ -35,13 +36,17 @@ func newTestSettingsHandler(t *testing.T) (*SettingsHandler, *repository.Setting
 	alertRepo := repository.NewAlertRepo(sqlDB)
 	agentRepo := repository.NewAgentRepo(sqlDB)
 	alertSvc := service.NewAlertService(alertRepo, agentRepo, nil)
+	cipher, err := notifiers.NewSecretCipher(dir, "")
+	if err != nil {
+		t.Fatalf("NewSecretCipher: %v", err)
+	}
 	cfg := &config.Config{DataDir: dir, DBPath: dbPath}
-	h := NewSettingsHandler(settingsRepo, alertSvc, sqlDB, hubstate.NewRegistry(), cfg, nil, nil)
-	return h, settingsRepo, alertSvc, dir
+	h := NewSettingsHandler(settingsRepo, agentRepo, alertSvc, sqlDB, hubstate.NewRegistry(), cfg, cipher, nil)
+	return h, settingsRepo, agentRepo, alertSvc, cipher, dir
 }
 
 func TestBackupDB(t *testing.T) {
-	h, settingsRepo, _, dir := newTestSettingsHandler(t)
+	h, settingsRepo, _, _, _, dir := newTestSettingsHandler(t)
 	if err := settingsRepo.Set(context.Background(), "instance_name", "TestHub", 1700000000); err != nil {
 		t.Fatalf("set setting: %v", err)
 	}
@@ -70,61 +75,100 @@ func TestBackupDB(t *testing.T) {
 }
 
 func TestExportAndImportConfig(t *testing.T) {
-	h1, settingsRepo1, alertSvc1, _ := newTestSettingsHandler(t)
+	h1, settingsRepo1, agentRepo1, alertSvc1, cipher1, _ := newTestSettingsHandler(t)
 	ctx := context.Background()
 
 	_ = settingsRepo1.Set(ctx, "instance_name", "MonHub", 1700000000)
 	_ = settingsRepo1.Set(ctx, "ui_accent", "emerald", 1700000000)
 	_ = settingsRepo1.Set(ctx, "admin_totp_secret", "SHOULD_NOT_EXPORT", 1700000000)
+
+	tokenHash := service.HashToken("mnt_test_token_1234567890")
+	agentID := "agent-srv-01"
+	if err := agentRepo1.Create(ctx, domain.Agent{
+		ID:           agentID,
+		Name:         "Serveur Prod",
+		TokenHash:    tokenHash,
+		TokenPrefix:  "mnt_test_tok…",
+		Hostname:     "prod-01",
+		OS:           "Debian 12",
+		Arch:         "amd64",
+		CPUCores:     8,
+		MemTotal:     16 << 30,
+		Capabilities: []string{"docker"},
+		Status:       "online",
+		CreatedAt:    1700000000,
+		UpdatedAt:    1700000000,
+	}); err != nil {
+		t.Fatalf("Create agent: %v", err)
+	}
+
 	if _, err := alertSvc1.CreateRule(ctx, nil, "cpu_pct", "gt", 85, 60); err != nil {
-		t.Fatalf("CreateRule: %v", err)
+		t.Fatalf("CreateRule global: %v", err)
+	}
+	if _, err := alertSvc1.CreateRule(ctx, &agentID, "disk_used_pct", "gt", 90, 120); err != nil {
+		t.Fatalf("CreateRule agent: %v", err)
+	}
+	gotifySecretEnc, err := cipher1.Encrypt("ch-gotify", "super-gotify-token-42")
+	if err != nil {
+		t.Fatalf("Encrypt gotify secret: %v", err)
 	}
 	if err := settingsRepo1.SaveChannel(ctx, domain.NotificationChannel{
-		ID:        "ch1",
-		Kind:      "log",
-		Name:      "Journal",
+		ID:        "ch-gotify",
+		Kind:      "gotify",
+		Name:      "Mon Gotify",
 		Enabled:   true,
-		Config:    "{}",
+		Config:    `{"url":"https://gotify.example.com","priority":5}`,
+		HasSecret: true,
 		Events:    []string{"alert.triggered"},
 		CreatedAt: 1700000000,
 		UpdatedAt: 1700000000,
-	}, ""); err != nil {
+	}, gotifySecretEnc); err != nil {
 		t.Fatalf("SaveChannel: %v", err)
 	}
 
-	expReq := httptest.NewRequest(http.MethodGet, "/api/v1/settings/export", nil)
+	// Password too short must be rejected
+	shortReq := httptest.NewRequest(http.MethodPost, "/api/v1/settings/export", strings.NewReader(`{"password":"short"}`))
+	shortRec := httptest.NewRecorder()
+	h1.ExportConfig(shortRec, shortReq)
+	if shortRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for short password, got %d", shortRec.Code)
+	}
+
+	backupPwd := "MotDePasseSuperSolide!2026"
+	expBody, _ := json.Marshal(map[string]string{"password": backupPwd})
+	expReq := httptest.NewRequest(http.MethodPost, "/api/v1/settings/export", bytes.NewReader(expBody))
 	expRec := httptest.NewRecorder()
 	h1.ExportConfig(expRec, expReq)
 	if expRec.Code != http.StatusOK {
-		t.Fatalf("export status %d", expRec.Code)
+		t.Fatalf("export status %d: %s", expRec.Code, expRec.Body.String())
 	}
-	if strings.Contains(expRec.Body.String(), "SHOULD_NOT_EXPORT") {
-		t.Fatalf("export leaked admin_totp_secret")
+	// Ciphertext must not contain plaintext secrets or settings
+	rawExport := expRec.Body.String()
+	if strings.Contains(rawExport, "SHOULD_NOT_EXPORT") || strings.Contains(rawExport, "Serveur Prod") || strings.Contains(rawExport, "super-gotify-token-42") {
+		t.Fatalf("export was not encrypted properly")
 	}
 
-	// Import into a fresh Hub instance, plus an agent-specific rule whose agent doesn't exist
-	var exported map[string]any
-	if err := json.Unmarshal(expRec.Body.Bytes(), &exported); err != nil {
-		t.Fatalf("unmarshal export: %v", err)
+	var env encryptedBackupEnvelope
+	if err := json.Unmarshal(expRec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("unmarshal envelope: %v", err)
 	}
-	rules := exported["alert_rules"].([]any)
-	rules = append(rules, map[string]any{
-		"id":          "missing-agent-rule",
-		"agent_id":    "nonexistent-agent",
-		"metric":      "mem_pct",
-		"operator":    "gt",
-		"threshold":   90,
-		"for_seconds": 60,
-		"enabled":     true,
-	})
-	exported["alert_rules"] = rules
-	settingsMap := exported["settings"].(map[string]any)
-	settingsMap["admin_totp_secret"] = "INJECTED"
+	if env.Format != backupEnvelopeFormat || env.KDF != backupKDFName || env.Cipher != backupCipherName {
+		t.Fatalf("unexpected envelope header: %+v", env)
+	}
 
-	rawImport, _ := json.Marshal(exported)
+	// Wrong password must fail
+	h2, settingsRepo2, agentRepo2, alertSvc2, cipher2, _ := newTestSettingsHandler(t)
+	wrongBody, _ := json.Marshal(map[string]any{"password": "MauvaisMotDePasse!", "backup": &env})
+	wrongReq := httptest.NewRequest(http.MethodPost, "/api/v1/settings/import", bytes.NewReader(wrongBody))
+	wrongRec := httptest.NewRecorder()
+	h2.ImportConfig(wrongRec, wrongReq)
+	if wrongRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on wrong password, got %d", wrongRec.Code)
+	}
 
-	h2, settingsRepo2, alertSvc2, _ := newTestSettingsHandler(t)
-	impReq := httptest.NewRequest(http.MethodPost, "/api/v1/settings/import", bytes.NewReader(rawImport))
+	// Valid password into a fresh Hub instance (with a different SecretCipher key!)
+	impBody, _ := json.Marshal(map[string]any{"password": backupPwd, "backup": &env})
+	impReq := httptest.NewRequest(http.MethodPost, "/api/v1/settings/import", bytes.NewReader(impBody))
 	impRec := httptest.NewRecorder()
 	h2.ImportConfig(impRec, impReq)
 	if impRec.Code != http.StatusOK {
@@ -132,16 +176,19 @@ func TestExportAndImportConfig(t *testing.T) {
 	}
 
 	var res struct {
-		OK               bool `json:"ok"`
-		SettingsImported int  `json:"settings_imported"`
-		RulesImported    int  `json:"rules_imported"`
-		RulesSkipped     int  `json:"rules_skipped"`
-		ChannelsImported int  `json:"channels_imported"`
+		OK                 bool `json:"ok"`
+		SettingsImported   int  `json:"settings_imported"`
+		AgentsImported     int  `json:"agents_imported"`
+		AgentsSkipped      int  `json:"agents_skipped"`
+		RulesImported      int  `json:"rules_imported"`
+		RulesSkipped       int  `json:"rules_skipped"`
+		ChannelsImported   int  `json:"channels_imported"`
+		ChannelsNeedSecret int  `json:"channels_need_secret"`
 	}
 	if err := json.Unmarshal(impRec.Body.Bytes(), &res); err != nil {
 		t.Fatalf("decode import resp: %v", err)
 	}
-	if !res.OK || res.SettingsImported != 2 || res.RulesImported != 1 || res.RulesSkipped != 1 || res.ChannelsImported != 1 {
+	if !res.OK || res.SettingsImported != 2 || res.AgentsImported != 1 || res.AgentsSkipped != 0 || res.RulesImported != 2 || res.RulesSkipped != 0 || res.ChannelsImported != 1 || res.ChannelsNeedSecret != 0 {
 		t.Fatalf("unexpected import summary: %+v", res)
 	}
 
@@ -156,17 +203,54 @@ func TestExportAndImportConfig(t *testing.T) {
 		t.Fatalf("expected instance_name MonHub, got %s", string(all2["instance_name"]))
 	}
 
+	ag2, err := agentRepo2.GetByTokenHash(ctx, tokenHash)
+	if err != nil || ag2 == nil {
+		t.Fatalf("imported agent not found by token_hash: %v", err)
+	}
+	if ag2.ID != agentID || ag2.Name != "Serveur Prod" || ag2.Status != "offline" {
+		t.Fatalf("unexpected imported agent: %+v", ag2)
+	}
+
+	// Gotify secret must be restored and re-encrypted with destination Hub's cipher
+	ch2, err := settingsRepo2.GetChannelWithSecret(ctx, "ch-gotify")
+	if err != nil || ch2 == nil {
+		t.Fatalf("imported channel not found: %v", err)
+	}
+	if !ch2.Channel.Enabled || !ch2.Channel.HasSecret {
+		t.Fatalf("expected restored gotify channel to stay enabled with secret: %+v", ch2.Channel)
+	}
+	decryptedSecret, err := cipher2.Decrypt("ch-gotify", ch2.SecretEnc)
+	if err != nil || decryptedSecret != "super-gotify-token-42" {
+		t.Fatalf("restored channel secret mismatch: %q (err=%v)", decryptedSecret, err)
+	}
+
 	rules2, err := alertSvc2.ListRules(ctx)
 	if err != nil {
 		t.Fatalf("ListRules: %v", err)
 	}
-	if len(rules2) != 1 || rules2[0].Metric != "cpu_pct" {
-		t.Fatalf("unexpected imported rules: %+v", rules2)
+	if len(rules2) != 2 {
+		t.Fatalf("unexpected imported rules count: %+v", rules2)
+	}
+
+	// Re-importing the same config should skip the already-existing agent without error
+	impReq2 := httptest.NewRequest(http.MethodPost, "/api/v1/settings/import", bytes.NewReader(impBody))
+	impRec2 := httptest.NewRecorder()
+	h2.ImportConfig(impRec2, impReq2)
+	if impRec2.Code != http.StatusOK {
+		t.Fatalf("re-import status %d: %s", impRec2.Code, impRec2.Body.String())
+	}
+	var res2 struct {
+		AgentsImported int `json:"agents_imported"`
+		AgentsSkipped  int `json:"agents_skipped"`
+	}
+	_ = json.Unmarshal(impRec2.Body.Bytes(), &res2)
+	if res2.AgentsImported != 0 || res2.AgentsSkipped != 1 {
+		t.Fatalf("expected duplicate agent to be skipped, got %+v", res2)
 	}
 }
 
 func TestSettingsGetAndExportFilterTOTPLastStep(t *testing.T) {
-	h, settingsRepo, _, _ := newTestSettingsHandler(t)
+	h, settingsRepo, _, _, _, _ := newTestSettingsHandler(t)
 	ctx := context.Background()
 	_ = settingsRepo.Set(ctx, "admin_totp_last_step", int64(12345678), 1700000000)
 
@@ -180,19 +264,27 @@ func TestSettingsGetAndExportFilterTOTPLastStep(t *testing.T) {
 		t.Fatalf("Get leaked admin_totp_last_step")
 	}
 
-	expReq := httptest.NewRequest(http.MethodGet, "/api/v1/settings/export", nil)
+	expReq := httptest.NewRequest(http.MethodPost, "/api/v1/settings/export", strings.NewReader(`{"password":"TestPassword123!"}`))
 	expRec := httptest.NewRecorder()
 	h.ExportConfig(expRec, expReq)
 	if expRec.Code != http.StatusOK {
 		t.Fatalf("export status %d", expRec.Code)
 	}
-	if strings.Contains(expRec.Body.String(), "admin_totp_last_step") {
+	var env encryptedBackupEnvelope
+	if err := json.Unmarshal(expRec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("unmarshal env: %v", err)
+	}
+	plain, err := decryptBackupPayload(&env, "TestPassword123!")
+	if err != nil {
+		t.Fatalf("decrypt: %v", err)
+	}
+	if strings.Contains(string(plain), "admin_totp_last_step") {
 		t.Fatalf("ExportConfig leaked admin_totp_last_step")
 	}
 }
 
 func TestBackupDBConcurrentReturns429(t *testing.T) {
-	h, _, _, _ := newTestSettingsHandler(t)
+	h, _, _, _, _, _ := newTestSettingsHandler(t)
 	h.backupMu.Lock()
 	defer h.backupMu.Unlock()
 
