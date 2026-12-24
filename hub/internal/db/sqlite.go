@@ -18,7 +18,7 @@ func Open(dbPath string) (*sql.DB, error) {
 	}
 	dsn := dbPath
 	if dbPath != ":memory:" {
-		dsn = fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)", dbPath)
+		dsn = fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)", dbPath)
 	}
 	conn, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -30,6 +30,7 @@ func Open(dbPath string) (*sql.DB, error) {
 		for _, p := range []string{
 			"PRAGMA foreign_keys = ON",
 			"PRAGMA busy_timeout = 5000",
+			"PRAGMA temp_store = MEMORY",
 		} {
 			if _, err := conn.Exec(p); err != nil {
 				_ = conn.Close()

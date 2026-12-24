@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Bell,
@@ -28,6 +28,7 @@ import {
   Sun,
   Thermometer,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -116,12 +117,14 @@ export function SettingsPage({
   onUIPrefsChange,
   securityConfig,
   onSecurityConfigChange,
+  onConfigImported,
   version,
 }: {
   uiPrefs: UIPreferences;
   onUIPrefsChange: (next: UIPreferences) => void;
   securityConfig: SecurityModulesConfig;
   onSecurityConfigChange: (next: SecurityModulesConfig) => void;
+  onConfigImported?: () => void;
   version: string;
 }) {
   const [tab, setTab] = useState<SettingsTab>('general');
@@ -130,8 +133,12 @@ export function SettingsPage({
   const [savingSec, setSavingSec] = useState(false);
   const [secSavedMsg, setSecSavedMsg] = useState('');
   const [uiSavedMsg, setUISavedMsg] = useState('');
+  const [exportBusy, setExportBusy] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupErr, setBackupErr] = useState('');
+  const [backupMsg, setBackupMsg] = useState('');
+  const importInputRef = useRef<HTMLInputElement | null>(null);
   const [instanceNameDraft, setInstanceNameDraft] = useState(uiPrefs.instance_name);
 
   useEffect(() => {
@@ -1247,18 +1254,87 @@ export function SettingsPage({
               Téléchargez votre configuration en JSON (règles d’alerte, réglages, canaux) ou une sauvegarde complète à chaud de la base SQLite.
             </p>
             <div className="flex flex-wrap gap-2.5 pt-1">
-              <a href="/api/v1/settings/export" download>
-                <Button variant="default" size="sm">
-                  <Download className="h-3.5 w-3.5" />
-                  Exporter la config (.json)
-                </Button>
-              </a>
+              <Button
+                variant="default"
+                size="sm"
+                disabled={exportBusy}
+                onClick={async () => {
+                  setBackupErr('');
+                  setBackupMsg('');
+                  setExportBusy(true);
+                  try {
+                    await api.downloadConfig();
+                  } catch (err) {
+                    setBackupErr(err instanceof Error ? err.message : 'Export impossible');
+                  } finally {
+                    setExportBusy(false);
+                  }
+                }}
+              >
+                <Download className="h-3.5 w-3.5" />
+                {exportBusy ? 'Export…' : 'Exporter la config (.json)'}
+              </Button>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  setBackupErr('');
+                  setBackupMsg('');
+                  setImportBusy(true);
+                  try {
+                    const text = await file.text();
+                    let parsed: unknown;
+                    try {
+                      parsed = JSON.parse(text);
+                    } catch {
+                      throw new Error('Le fichier sélectionné n’est pas un JSON valide.');
+                    }
+                    const res = await api.importConfig(parsed);
+                    await load();
+                    onConfigImported?.();
+                    const parts = [
+                      `${res.settings_imported} réglage(s)`,
+                      `${res.rules_imported} règle(s) d’alerte`,
+                      `${res.channels_imported} canal(aux)`,
+                    ];
+                    const notes: string[] = [];
+                    if (res.rules_skipped > 0) {
+                      notes.push(`${res.rules_skipped} règle(s) ignorée(s) (agent absent sur ce Hub)`);
+                    }
+                    if (res.channels_need_secret > 0) {
+                      notes.push(`${res.channels_need_secret} canal(aux) nécessitent de ressaisir leur jeton secret`);
+                    }
+                    setBackupMsg(
+                      `Configuration restaurée : ${parts.join(', ')}.${notes.length > 0 ? ' ' + notes.join(' ; ') + '.' : ''}`,
+                    );
+                  } catch (err) {
+                    setBackupErr(err instanceof Error ? err.message : 'Restauration impossible');
+                  } finally {
+                    setImportBusy(false);
+                  }
+                }}
+              />
+              <Button
+                variant="default"
+                size="sm"
+                disabled={importBusy}
+                onClick={() => importInputRef.current?.click()}
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {importBusy ? 'Restauration…' : 'Restaurer la config (.json)'}
+              </Button>
               <Button
                 variant="primary"
                 size="sm"
                 disabled={backupBusy}
                 onClick={async () => {
                   setBackupErr('');
+                  setBackupMsg('');
                   setBackupBusy(true);
                   try {
                     await api.downloadBackup();
@@ -1273,6 +1349,7 @@ export function SettingsPage({
                 {backupBusy ? 'Préparation…' : 'Sauvegarder la base (.db)'}
               </Button>
             </div>
+            {backupMsg && <p className="text-xs text-emerald-600 dark:text-emerald-400">{backupMsg}</p>}
             {backupErr && <p className="text-xs text-red-500">{backupErr}</p>}
           </Card>
 

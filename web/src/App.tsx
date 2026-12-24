@@ -481,6 +481,10 @@ export function App() {
           onUIPrefsChange={setUIPrefs}
           securityConfig={securityConfig}
           onSecurityConfigChange={setSecurityConfig}
+          onConfigImported={() => {
+            void loadSettings();
+            void loadFiring();
+          }}
           version={auth.version || '0.8.1'}
         />
       )}

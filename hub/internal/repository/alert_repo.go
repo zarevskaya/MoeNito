@@ -46,6 +46,17 @@ func (r *AlertRepo) CreateRule(ctx context.Context, ru domain.AlertRule) error {
 	return err
 }
 
+func (r *AlertRepo) UpsertRule(ctx context.Context, ru domain.AlertRule) error {
+	en := 0
+	if ru.Enabled {
+		en = 1
+	}
+	_, err := r.db.ExecContext(ctx,
+		`INSERT OR REPLACE INTO alert_rules (id, agent_id, metric, operator, threshold, for_seconds, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ru.ID, ru.AgentID, ru.Metric, ru.Operator, ru.Threshold, ru.ForSeconds, en, ru.CreatedAt, ru.UpdatedAt)
+	return err
+}
+
 func (r *AlertRepo) ToggleRule(ctx context.Context, id string, enabled bool, now int64) error {
 	en := 0
 	if enabled {

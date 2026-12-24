@@ -72,6 +72,58 @@ func (s *AlertService) CreateRule(ctx context.Context, agentID *string, metric, 
 	return &ru, nil
 }
 
+// ImportRule valide et insère/met à jour une règle importée depuis un fichier JSON.
+// Retourne (false, nil) si la règle cible un agent absent sur ce Hub.
+func (s *AlertService) ImportRule(ctx context.Context, ru domain.AlertRule) (bool, error) {
+	switch ru.Metric {
+	case "cpu_pct", "mem_pct", "disk_used_pct", "load_1", "offline",
+		"temp_max", "docker_unhealthy", "os_security_updates", "os_reboot_required", "fail2ban_down":
+	default:
+		return false, errors.New("métrique d'alerte non supportée")
+	}
+	switch ru.Operator {
+	case "gt", "gte", "lt", "lte":
+	default:
+		ru.Operator = "gt"
+	}
+	if ru.ForSeconds < 0 || ru.ForSeconds > 86400 {
+		ru.ForSeconds = 120
+	}
+	if ru.AgentID != nil {
+		trimmed := strings.TrimSpace(*ru.AgentID)
+		if trimmed == "" {
+			ru.AgentID = nil
+		} else {
+			ru.AgentID = &trimmed
+			if s.agents != nil {
+				ag, err := s.agents.GetByID(ctx, trimmed)
+				if err != nil {
+					return false, err
+				}
+				if ag == nil {
+					return false, nil
+				}
+			}
+		}
+	}
+	ru.ID = strings.TrimSpace(ru.ID)
+	if ru.ID == "" {
+		idBytes := make([]byte, 8)
+		_, _ = rand.Read(idBytes)
+		ru.ID = hex.EncodeToString(idBytes)
+	}
+	now := time.Now().Unix()
+	if ru.CreatedAt <= 0 {
+		ru.CreatedAt = now
+	}
+	ru.UpdatedAt = now
+	if err := s.repo.UpsertRule(ctx, ru); err != nil {
+		return false, err
+	}
+	s.invalidateRules()
+	return true, nil
+}
+
 func (s *AlertService) ListRules(ctx context.Context) ([]domain.AlertRule, error) {
 	s.mu.Lock()
 	if s.rulesLoaded {

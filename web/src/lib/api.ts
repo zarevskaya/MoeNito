@@ -272,6 +272,16 @@ export interface AuthStatus {
   version: string;
 }
 
+export interface ImportConfigResult {
+  ok: boolean;
+  settings_imported: number;
+  rules_imported: number;
+  rules_skipped: number;
+  channels_imported: number;
+  channels_skipped: number;
+  channels_need_secret: number;
+}
+
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { 'X-Requested-With': 'MoeNito' };
   if (body !== undefined) {
@@ -327,6 +337,26 @@ export const api = {
 
   getSettings: () => req<{ settings: Record<string, unknown>; channels: NotificationChannel[]; retention: { raw_hours: number; '5m_days': number; '1h_days': number } }>('GET', '/api/v1/settings'),
   updateSettings: (patch: Record<string, unknown>) => req<{ ok: boolean }>('PUT', '/api/v1/settings', patch),
+  downloadConfig: async () => {
+    const res = await fetch('/api/v1/settings/export', {
+      method: 'GET',
+      credentials: 'same-origin',
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || `Erreur HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `moenito-config-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+  importConfig: (payload: unknown) => req<ImportConfigResult>('POST', '/api/v1/settings/import', payload),
   downloadBackup: async () => {
     const res = await fetch('/api/v1/settings/backup', {
       method: 'POST',

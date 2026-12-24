@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,12 +20,30 @@ import (
 	"moenito/hub/internal/domain"
 	"moenito/hub/internal/hubstate"
 	"moenito/hub/internal/repository"
+	"moenito/hub/internal/service"
 	"moenito/hub/internal/service/notifiers"
 )
 
+var allowedSettingKeys = map[string]bool{
+	"instance_name":      true,
+	"ui_theme":           true,
+	"ui_accent":          true,
+	"ui_density":         true,
+	"ui_net_unit":        true,
+	"ui_temp_unit":       true,
+	"security_enabled":   true,
+	"security_fail2ban":  true,
+	"security_firewall":  true,
+	"security_ports":     true,
+	"insights_enabled":   true,
+	"insights_temps":     true,
+	"insights_processes": true,
+	"insights_services":  true,
+}
+
 type SettingsHandler struct {
 	repo       *repository.SettingsRepo
-	alerts     *repository.AlertRepo
+	alerts     *service.AlertService
 	db         *sql.DB
 	state      *hubstate.Registry
 	cfg        *config.Config
@@ -32,7 +51,7 @@ type SettingsHandler struct {
 	dispatcher *notifiers.ChannelDispatcher
 }
 
-func NewSettingsHandler(repo *repository.SettingsRepo, alerts *repository.AlertRepo, db *sql.DB, state *hubstate.Registry, cfg *config.Config, cipher *notifiers.SecretCipher, dispatcher *notifiers.ChannelDispatcher) *SettingsHandler {
+func NewSettingsHandler(repo *repository.SettingsRepo, alerts *service.AlertService, db *sql.DB, state *hubstate.Registry, cfg *config.Config, cipher *notifiers.SecretCipher, dispatcher *notifiers.ChannelDispatcher) *SettingsHandler {
 	return &SettingsHandler{repo: repo, alerts: alerts, db: db, state: state, cfg: cfg, cipher: cipher, dispatcher: dispatcher}
 }
 
@@ -69,24 +88,8 @@ func (h *SettingsHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().Unix()
-	allowed := map[string]bool{
-		"instance_name":      true,
-		"ui_theme":           true,
-		"ui_accent":          true,
-		"ui_density":         true,
-		"ui_net_unit":        true,
-		"ui_temp_unit":       true,
-		"security_enabled":   true,
-		"security_fail2ban":  true,
-		"security_firewall":  true,
-		"security_ports":     true,
-		"insights_enabled":   true,
-		"insights_temps":     true,
-		"insights_processes": true,
-		"insights_services":  true,
-	}
 	for k, v := range body {
-		if !allowed[k] {
+		if !allowedSettingKeys[k] {
 			continue
 		}
 		if err := h.repo.Set(r.Context(), k, v, now); err != nil {
@@ -125,6 +128,134 @@ func (h *SettingsHandler) ExportConfig(w http.ResponseWriter, r *http.Request) {
 	_ = enc.Encode(payload)
 }
 
+func (h *SettingsHandler) ImportConfig(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		ExportedAt string                       `json:"exported_at"`
+		Settings   map[string]any               `json:"settings"`
+		AlertRules []domain.AlertRule           `json:"alert_rules"`
+		Channels   []domain.NotificationChannel `json:"channels"`
+	}
+	if err := decodeJSON(r, &payload, 512<<10); err != nil {
+		writeErr(w, http.StatusBadRequest, "Fichier JSON invalide")
+		return
+	}
+	if payload.Settings == nil && payload.AlertRules == nil && payload.Channels == nil {
+		writeErr(w, http.StatusBadRequest, "Le fichier JSON ne contient aucune configuration MoeNito")
+		return
+	}
+
+	now := time.Now().Unix()
+	settingsImported := 0
+	for k, v := range payload.Settings {
+		if !allowedSettingKeys[k] {
+			continue
+		}
+		if err := h.repo.Set(r.Context(), k, v, now); err != nil {
+			slog.Error("config import setting failed", "key", k, "error", err)
+			writeErr(w, http.StatusInternalServerError, "Impossible de restaurer les réglages")
+			return
+		}
+		settingsImported++
+	}
+
+	rulesImported := 0
+	rulesSkipped := 0
+	if h.alerts != nil {
+		for _, ru := range payload.AlertRules {
+			ok, err := h.alerts.ImportRule(r.Context(), ru)
+			if err != nil {
+				rulesSkipped++
+				continue
+			}
+			if ok {
+				rulesImported++
+			} else {
+				rulesSkipped++
+			}
+		}
+	}
+
+	channelsImported := 0
+	channelsSkipped := 0
+	channelsNeedSecret := 0
+	for _, ch := range payload.Channels {
+		switch ch.Kind {
+		case "log", "gotify", "ntfy", "webhook":
+		default:
+			channelsSkipped++
+			continue
+		}
+		ch.Name = strings.TrimSpace(ch.Name)
+		if ch.Name == "" || len(ch.Name) > 64 {
+			channelsSkipped++
+			continue
+		}
+		if ch.Config == "" {
+			ch.Config = "{}"
+		}
+		if ch.Kind != "log" {
+			var chCfg notifiers.ChannelConfig
+			if err := json.Unmarshal([]byte(ch.Config), &chCfg); err != nil {
+				channelsSkipped++
+				continue
+			}
+			if err := notifiers.ValidateChannelURL(chCfg.URL); err != nil {
+				channelsSkipped++
+				continue
+			}
+		}
+		ch.ID = strings.TrimSpace(ch.ID)
+		var existingSecretEnc string
+		var createdAt int64
+		if ch.ID != "" {
+			if prev, err := h.repo.GetChannelWithSecret(r.Context(), ch.ID); err == nil && prev != nil {
+				existingSecretEnc = prev.SecretEnc
+				createdAt = prev.Channel.CreatedAt
+			}
+		} else {
+			b := make([]byte, 8)
+			_, _ = rand.Read(b)
+			ch.ID = hex.EncodeToString(b)
+		}
+		if len(ch.Events) == 0 {
+			ch.Events = []string{"alert.triggered", "alert.resolved", "agent.offline", "agent.online"}
+		}
+		if createdAt == 0 {
+			if ch.CreatedAt > 0 {
+				createdAt = ch.CreatedAt
+			} else {
+				createdAt = now
+			}
+		}
+		needSecret := (ch.HasSecret || ch.Kind == "gotify") && existingSecretEnc == ""
+		if needSecret {
+			channelsNeedSecret++
+			if ch.Kind == "gotify" {
+				ch.Enabled = false
+			}
+		}
+		ch.HasSecret = existingSecretEnc != ""
+		ch.CreatedAt = createdAt
+		ch.UpdatedAt = now
+		if err := h.repo.SaveChannel(r.Context(), ch, existingSecretEnc); err != nil {
+			slog.Error("config import channel failed", "id", ch.ID, "error", err)
+			channelsSkipped++
+			continue
+		}
+		channelsImported++
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":                   true,
+		"settings_imported":    settingsImported,
+		"rules_imported":       rulesImported,
+		"rules_skipped":        rulesSkipped,
+		"channels_imported":    channelsImported,
+		"channels_skipped":     channelsSkipped,
+		"channels_need_secret": channelsNeedSecret,
+	})
+}
+
 func (h *SettingsHandler) BackupDB(w http.ResponseWriter, r *http.Request) {
 	if h.db == nil {
 		writeErr(w, http.StatusInternalServerError, "Base de données indisponible")
@@ -132,15 +263,23 @@ func (h *SettingsHandler) BackupDB(w http.ResponseWriter, r *http.Request) {
 	}
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
-	tmpPath := filepath.Join(os.TempDir(), "moenito-backup-"+hex.EncodeToString(b)+".db")
+	backupDir := os.TempDir()
+	if h.cfg != nil && strings.TrimSpace(h.cfg.DataDir) != "" {
+		if info, err := os.Stat(h.cfg.DataDir); err == nil && info.IsDir() {
+			backupDir = h.cfg.DataDir
+		}
+	}
+	tmpPath := filepath.Join(backupDir, ".moenito-backup-"+hex.EncodeToString(b)+".db")
 	defer os.Remove(tmpPath)
 
 	if _, err := h.db.ExecContext(r.Context(), `VACUUM INTO ?`, tmpPath); err != nil {
+		slog.Error("sqlite backup failed", "path", tmpPath, "error", err)
 		writeErr(w, http.StatusInternalServerError, "Impossible de créer la sauvegarde SQLite")
 		return
 	}
 	f, err := os.Open(tmpPath)
 	if err != nil {
+		slog.Error("sqlite backup open failed", "path", tmpPath, "error", err)
 		writeErr(w, http.StatusInternalServerError, "Lecture de la sauvegarde impossible")
 		return
 	}
