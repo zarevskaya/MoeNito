@@ -470,6 +470,7 @@ Type=simple
 ExecStart=/usr/local/bin/moenito-updater
 RuntimeDirectory=moenito
 RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
 Restart=on-failure
 RestartSec=3
 
