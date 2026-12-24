@@ -257,7 +257,7 @@ export interface AlertEvent {
 
 export interface NotificationChannel {
   id: string;
-  kind: 'log' | 'gotify' | 'ntfy' | 'webhook';
+  kind: 'log' | 'gotify' | 'ntfy' | 'discord' | 'telegram' | 'webhook';
   name: string;
   enabled: boolean;
   config_json: string;
@@ -267,6 +267,7 @@ export interface NotificationChannel {
 
 export interface AuthStatus {
   needs_setup: boolean;
+  setup_code_required?: boolean;
   authenticated: boolean;
   user?: { id: number; username: string };
   version: string;
@@ -315,7 +316,8 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 
 export const api = {
   authStatus: () => req<AuthStatus>('GET', '/api/v1/auth/status'),
-  setup: (username: string, password: string) => req('POST', '/api/v1/auth/setup', { username, password }),
+  setup: (username: string, password: string, setup_code?: string) =>
+    req('POST', '/api/v1/auth/setup', { username, password, ...(setup_code ? { setup_code } : {}) }),
   login: (username: string, password: string, totp_code?: string) =>
     req('POST', '/api/v1/auth/login', { username, password, ...(totp_code ? { totp_code } : {}) }),
   logout: () => req('POST', '/api/v1/auth/logout'),
@@ -323,7 +325,7 @@ export const api = {
     req<{ ok: boolean }>('POST', '/api/v1/auth/password', { current_password, new_password }),
   totpStatus: () => req<{ enabled: boolean }>('GET', '/api/v1/auth/totp/status'),
   totpSetup: () => req<{ secret: string; uri: string }>('POST', '/api/v1/auth/totp/setup'),
-  totpEnable: (code: string) => req<{ ok: boolean }>('POST', '/api/v1/auth/totp/enable', { code }),
+  totpEnable: (code: string) => req<{ ok: boolean; backup_codes?: string[] }>('POST', '/api/v1/auth/totp/enable', { code }),
   totpDisable: (password: string) => req<{ ok: boolean }>('POST', '/api/v1/auth/totp/disable', { password }),
 
   listAgents: () => req<{ agents: Agent[] }>('GET', '/api/v1/agents'),

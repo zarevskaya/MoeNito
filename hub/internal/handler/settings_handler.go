@@ -371,7 +371,7 @@ func (h *SettingsHandler) ImportConfig(w http.ResponseWriter, r *http.Request) {
 	channelsNeedSecret := 0
 	for _, ch := range payload.Channels {
 		switch ch.Kind {
-		case "log", "gotify", "ntfy", "webhook":
+		case "log", "gotify", "ntfy", "discord", "telegram", "webhook":
 		default:
 			channelsSkipped++
 			continue
@@ -390,7 +390,18 @@ func (h *SettingsHandler) ImportConfig(w http.ResponseWriter, r *http.Request) {
 				channelsSkipped++
 				continue
 			}
-			if err := notifiers.ValidateChannelURL(chCfg.URL); err != nil {
+			if ch.Kind == "telegram" {
+				if strings.TrimSpace(chCfg.ChatID) == "" {
+					channelsSkipped++
+					continue
+				}
+				if strings.TrimSpace(chCfg.URL) != "" {
+					if err := notifiers.ValidateChannelURL(chCfg.URL); err != nil {
+						channelsSkipped++
+						continue
+					}
+				}
+			} else if err := notifiers.ValidateChannelURL(chCfg.URL); err != nil {
 				channelsSkipped++
 				continue
 			}
@@ -426,10 +437,10 @@ func (h *SettingsHandler) ImportConfig(w http.ResponseWriter, r *http.Request) {
 				slog.Error("config import channel secret encrypt failed", "id", ch.ID, "error", err)
 			}
 		}
-		needSecret := (ch.HasSecret || ch.Kind == "gotify") && secretEnc == ""
+		needSecret := (ch.HasSecret || ch.Kind == "gotify" || ch.Kind == "telegram") && secretEnc == ""
 		if needSecret {
 			channelsNeedSecret++
-			if ch.Kind == "gotify" {
+			if ch.Kind == "gotify" || ch.Kind == "telegram" {
 				ch.Enabled = false
 			}
 		}
@@ -469,6 +480,7 @@ func stripInternalSettings(all map[string]json.RawMessage) {
 	delete(all, "admin_totp_secret")
 	delete(all, "admin_totp_pending")
 	delete(all, "admin_totp_last_step")
+	delete(all, "admin_totp_backup_codes")
 }
 
 func (h *SettingsHandler) BackupDB(w http.ResponseWriter, r *http.Request) {
@@ -528,7 +540,7 @@ func (h *SettingsHandler) SaveChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch body.Kind {
-	case "log", "gotify", "ntfy", "webhook":
+	case "log", "gotify", "ntfy", "discord", "telegram", "webhook":
 	default:
 		writeErr(w, http.StatusBadRequest, "Type de canal non supporté")
 		return
@@ -560,7 +572,18 @@ func (h *SettingsHandler) SaveChannel(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "Configuration JSON invalide")
 			return
 		}
-		if err := notifiers.ValidateChannelURL(chCfg.URL); err != nil {
+		if body.Kind == "telegram" {
+			if strings.TrimSpace(chCfg.ChatID) == "" {
+				writeErr(w, http.StatusBadRequest, "L'identifiant de chat Telegram (chat_id) est requis")
+				return
+			}
+			if strings.TrimSpace(chCfg.URL) != "" {
+				if err := notifiers.ValidateChannelURL(chCfg.URL); err != nil {
+					writeErr(w, http.StatusBadRequest, err.Error())
+					return
+				}
+			}
+		} else if err := notifiers.ValidateChannelURL(chCfg.URL); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -580,6 +603,10 @@ func (h *SettingsHandler) SaveChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Kind == "gotify" && secretEnc == "" {
 		writeErr(w, http.StatusBadRequest, "Le jeton d'application Gotify est requis")
+		return
+	}
+	if body.Kind == "telegram" && secretEnc == "" {
+		writeErr(w, http.StatusBadRequest, "Le jeton de bot Telegram est requis")
 		return
 	}
 

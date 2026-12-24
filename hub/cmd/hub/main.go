@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"syscall"
@@ -76,6 +77,11 @@ func main() {
 
 	// Services
 	authSvc := service.NewAuthService(userRepo, sessionRepo, cfg.SessionTTL, settingsRepo, notifCipher)
+	if setupCode, err := authSvc.InitSetupCode(context.Background()); err != nil {
+		logger.Warn("failed to init setup code", "error", err)
+	} else if setupCode != "" {
+		logger.Info("first-time setup code (required to create admin account)", "setup_code", setupCode)
+	}
 	agentSvc := service.NewAgentService(agentRepo, metricsRepo, state)
 	osUpdateSvc := service.NewOSUpdateService(osJobRepo, agentRepo, state)
 	if err := osUpdateSvc.MarkOrphanJobsInterrupted(context.Background()); err != nil {
@@ -84,6 +90,9 @@ func main() {
 	alertSvc := service.NewAlertService(alertRepo, agentRepo, bus)
 	ingestSvc := service.NewIngestService(agentRepo, metricsRepo, alertSvc, state, bus)
 	retentionSvc := service.NewRetentionService(metricsRepo, sessionRepo, osJobRepo, alertSvc, cfg.RetentionRaw, cfg.Retention5m, cfg.Retention1h, logger)
+	if cfg.DataDir != "" {
+		retentionSvc.SetAutoBackup(sqlDB, filepath.Join(cfg.DataDir, "backups"), 7)
+	}
 
 	webFS, err := hubembed.WebFS()
 	if err != nil {

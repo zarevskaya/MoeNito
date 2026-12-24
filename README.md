@@ -1,4 +1,13 @@
-# MoeNito
+<p align="center"><img src="web/public/icon.svg" width="84" alt="MoeNito"></p>
+
+<h1 align="center">MoeNito</h1>
+
+<p align="center">
+  <a href="https://github.com/zarevskaya/MoeNito/releases"><img src="https://img.shields.io/badge/version-0.8.8-blue" alt="Version 0.8.8"></a>
+  <img src="https://img.shields.io/badge/Docker-Compose-2496ED" alt="Docker Compose">
+  <img src="https://img.shields.io/badge/Go-1.24-00ADD8" alt="Go 1.24">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-lightgrey" alt="Licence MIT"></a>
+</p>
 
 **MoeNito** est une application légère et auto-hébergée pour surveiller vos serveurs depuis une interface web moderne (compatible ordinateur, mobile et installable comme application sur smartphone).
 
@@ -13,8 +22,8 @@ Conçue pour un usage personnel ou homelab (**un seul compte administrateur**), 
 - **Mises à jour du système (optionnel)** : détection des paquets à mettre à jour, lancement des mises à jour en 1 clic, nettoyage et redémarrage guidé si nécessaire.
 - **Sécurité & réseau (optionnel)** : détection du pare-feu (UFW, firewalld, nftables, iptables), analyse des ports ouverts et de leur niveau de risque, état et configuration simplifiée de **Fail2ban**.
 - **Santé matérielle & diagnostic (optionnel)** : températures CPU/matériel, état SMART des disques, Top 5 des processus (CPU/RAM) et état des services système clés.
-- **Alertes & notifications** : seuils personnalisables (CPU, RAM, disque, température, serveur hors ligne, conteneurs arrêtés, mises à jour de sécurité, Fail2ban) avec envoi vers **Gotify**, **ntfy** ou **Webhook**.
-- **Sécurité du compte & sauvegardes** : mot de passe modifiable, double authentification (2FA) optionnelle, sauvegarde/restauration chiffrée de la configuration (`.moenito` protégé par mot de passe : serveurs, règles d’alerte, réglages et secrets des canaux) et sauvegarde à chaud de la base SQLite en 1 clic.
+- **Alertes & notifications** : seuils personnalisables (CPU, RAM, disque, température, serveur hors ligne, conteneurs arrêtés, mises à jour de sécurité, Fail2ban) avec envoi vers **Gotify**, **ntfy**, **Discord**, **Telegram** ou **Webhook**.
+- **Sécurité du compte & sauvegardes** : code d’installation unique au premier lancement, mot de passe modifiable, double authentification (2FA + codes de secours), sauvegarde/restauration chiffrée de la configuration (`.moenito` protégé par mot de passe : serveurs, règles d’alerte, réglages et secrets des canaux) et sauvegardes SQLite automatiques quotidiennes (rotation sur 7 jours).
 
 > Tous les modules avancés (Sécurité, Températures/SMART, Processus, Services) peuvent être activés ou masqués individuellement dans **Paramètres**.
 
@@ -39,11 +48,12 @@ MoeNito repose sur deux éléments légers :
    cp .env.example .env
    sed -i "s|^MOENITO_SECRET_KEY=.*|MOENITO_SECRET_KEY=$(openssl rand -hex 32)|" .env
    ```
-2. Téléchargez l’image et démarrez le **Hub** :
+2. Téléchargez l’image, démarrez le **Hub** et récupérez le code d’installation dans les logs :
    ```bash
    docker compose pull && docker compose up -d
+   docker compose logs moenito-hub | grep setup_code
    ```
-3. Ouvrez `http://<IP-du-serveur>:8090` dans votre navigateur et créez votre compte administrateur.
+3. Ouvrez `http://<IP-du-serveur>:8090` dans votre navigateur, saisissez le code d’installation et créez votre compte administrateur.
 4. *(Optionnel)* Pour surveiller également la machine qui héberge le Hub :
    - Allez dans **Nœuds**, créez un serveur (ex. `Local`) et copiez le token généré.
    - Ajoutez-le dans `.env` puis lancez l’agent local :

@@ -60,15 +60,16 @@ const EVENT_LABELS: Record<string, string> = {
   online: 'En ligne',
 };
 
-function parseChannelConfig(raw: string): { url: string; priority: number } {
+function parseChannelConfig(raw: string): { url: string; priority: number; chat_id: string } {
   try {
     const obj = JSON.parse(raw || '{}');
     return {
       url: typeof obj.url === 'string' ? obj.url : '',
       priority: typeof obj.priority === 'number' && obj.priority > 0 ? obj.priority : 6,
+      chat_id: typeof obj.chat_id === 'string' ? obj.chat_id : '',
     };
   } catch {
-    return { url: '', priority: 6 };
+    return { url: '', priority: 6, chat_id: '' };
   }
 }
 
@@ -160,6 +161,7 @@ export function SettingsPage({
   const [kind, setKind] = useState<NotificationChannel['kind']>('gotify');
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
+  const [chatId, setChatId] = useState('');
   const [secret, setSecret] = useState('');
   const [priority, setPriority] = useState(6);
   const [events, setEvents] = useState<string[]>(['alert.triggered', 'alert.resolved', 'agent.offline', 'agent.online']);
@@ -202,6 +204,7 @@ export function SettingsPage({
     setKind('gotify');
     setName('');
     setUrl('');
+    setChatId('');
     setSecret('');
     setPriority(6);
     setEvents(['alert.triggered', 'alert.resolved', 'agent.offline', 'agent.online']);
@@ -222,6 +225,7 @@ export function SettingsPage({
     setKind(c.kind);
     setName(c.name);
     setUrl(cfg.url);
+    setChatId(cfg.chat_id);
     setPriority(cfg.priority);
     setSecret('');
     setEvents(normalizeEvents(c.events));
@@ -260,12 +264,19 @@ export function SettingsPage({
     e.preventDefault();
     setFeedback(null);
     if (!name.trim()) return;
-    if (kind !== 'log' && !url.trim()) {
+    if (kind !== 'log' && kind !== 'telegram' && !url.trim()) {
       setFeedback({ type: 'err', text: 'Veuillez indiquer l’URL du serveur.' });
       return;
     }
-    if (kind === 'gotify' && !editingHasSecret && !secret.trim()) {
-      setFeedback({ type: 'err', text: 'Le jeton d’application Gotify est requis.' });
+    if (kind === 'telegram' && !chatId.trim()) {
+      setFeedback({ type: 'err', text: 'Veuillez indiquer l’identifiant de chat Telegram (chat_id).' });
+      return;
+    }
+    if ((kind === 'gotify' || kind === 'telegram') && !editingHasSecret && !secret.trim()) {
+      setFeedback({
+        type: 'err',
+        text: kind === 'telegram' ? 'Le jeton de bot Telegram est requis.' : 'Le jeton d’application Gotify est requis.',
+      });
       return;
     }
     if (events.length === 0) {
@@ -280,7 +291,7 @@ export function SettingsPage({
         name: name.trim(),
         enabled: true,
         config_json: JSON.stringify({
-          url: url.trim(),
+          ...(kind === 'telegram' ? { chat_id: chatId.trim() } : { url: url.trim() }),
           ...(kind === 'gotify' ? { priority } : {}),
         }),
         secret: secret.trim() || undefined,
@@ -334,16 +345,22 @@ export function SettingsPage({
       ? 'https://gotify.exemple.fr'
       : kind === 'ntfy'
         ? 'https://ntfy.sh/mon-topic'
-        : 'https://exemple.fr/webhook';
+        : kind === 'discord'
+          ? 'https://discord.com/api/webhooks/...'
+          : 'https://exemple.fr/webhook';
 
   const secretPlaceholder =
     kind === 'gotify'
       ? editingHasSecret
         ? '•••••••• (laisser vide pour conserver le jeton)'
         : 'Jeton d’application Gotify (ex. A1b2C3d4…)'
-      : editingHasSecret
-        ? '•••••••• (laisser vide pour conserver)'
-        : 'Token Bearer (optionnel)';
+      : kind === 'telegram'
+        ? editingHasSecret
+          ? '•••••••• (laisser vide pour conserver le jeton)'
+          : 'Jeton du bot Telegram (ex. 123456:ABC-DEF…)'
+        : editingHasSecret
+          ? '•••••••• (laisser vide pour conserver)'
+          : 'Token Bearer (optionnel)';
 
   const tabs: { key: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { key: 'general', label: 'Général & Modules', icon: Sliders },
@@ -801,6 +818,8 @@ export function SettingsPage({
                   <Select value={kind} onChange={(e) => setKind(e.target.value as NotificationChannel['kind'])}>
                     <option value="gotify">Gotify</option>
                     <option value="ntfy">ntfy</option>
+                    <option value="discord">Discord (Webhook)</option>
+                    <option value="telegram">Telegram (Bot)</option>
                     <option value="webhook">Webhook JSON</option>
                     <option value="log">Log interne</option>
                   </Select>
@@ -813,10 +832,19 @@ export function SettingsPage({
 
               {kind !== 'log' && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className={kind === 'gotify' ? 'sm:col-span-2' : 'sm:col-span-3'}>
-                    <label className="block text-xs font-medium text-zinc-500 mb-1">URL du serveur</label>
-                    <Input type="url" placeholder={urlPlaceholder} value={url} onChange={(e) => setUrl(e.target.value)} required />
-                  </div>
+                  {kind === 'telegram' ? (
+                    <div className="sm:col-span-3">
+                      <label className="block text-xs font-medium text-zinc-500 mb-1">Chat ID Telegram</label>
+                      <Input placeholder="Ex. 123456789 ou -1001234567890" value={chatId} onChange={(e) => setChatId(e.target.value)} required />
+                    </div>
+                  ) : (
+                    <div className={kind === 'gotify' ? 'sm:col-span-2' : 'sm:col-span-3'}>
+                      <label className="block text-xs font-medium text-zinc-500 mb-1">
+                        {kind === 'discord' ? 'URL du Webhook Discord' : 'URL du serveur'}
+                      </label>
+                      <Input type="url" placeholder={urlPlaceholder} value={url} onChange={(e) => setUrl(e.target.value)} required />
+                    </div>
+                  )}
                   {kind === 'gotify' && (
                     <div>
                       <label className="block text-xs font-medium text-zinc-500 mb-1">Priorité (1–10)</label>
@@ -829,19 +857,25 @@ export function SettingsPage({
                       />
                     </div>
                   )}
-                  <div className="sm:col-span-3">
-                    <label className="block text-xs font-medium text-zinc-500 mb-1 flex items-center gap-1.5">
-                      <KeyRound className="h-3.5 w-3.5" />
-                      {kind === 'gotify' ? 'Jeton d’application Gotify' : 'Jeton Bearer (optionnel)'}
-                    </label>
-                    <Input
-                      type="password"
-                      placeholder={secretPlaceholder}
-                      value={secret}
-                      onChange={(e) => setSecret(e.target.value)}
-                      required={kind === 'gotify' && !editingHasSecret}
-                    />
-                  </div>
+                  {kind !== 'discord' && (
+                    <div className="sm:col-span-3">
+                      <label className="block text-xs font-medium text-zinc-500 mb-1 flex items-center gap-1.5">
+                        <KeyRound className="h-3.5 w-3.5" />
+                        {kind === 'gotify'
+                          ? 'Jeton d’application Gotify'
+                          : kind === 'telegram'
+                            ? 'Jeton de bot Telegram'
+                            : 'Jeton Bearer (optionnel)'}
+                      </label>
+                      <Input
+                        type="password"
+                        placeholder={secretPlaceholder}
+                        value={secret}
+                        onChange={(e) => setSecret(e.target.value)}
+                        required={(kind === 'gotify' || kind === 'telegram') && !editingHasSecret}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -900,7 +934,7 @@ export function SettingsPage({
                   }}
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  Configurer Gotify, ntfy ou Webhook
+                  Configurer Gotify, ntfy, Discord, Telegram ou Webhook
                 </Button>
               )}
             </div>
@@ -926,8 +960,10 @@ export function SettingsPage({
                             </span>
                           )}
                         </div>
-                        {cfg.url && (
-                          <div className="text-xs font-mono text-zinc-500 truncate">{cfg.url}</div>
+                        {(cfg.url || cfg.chat_id) && (
+                          <div className="text-xs font-mono text-zinc-500 truncate">
+                            {cfg.url || `Chat ID: ${cfg.chat_id}`}
+                          </div>
                         )}
                       </div>
 

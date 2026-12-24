@@ -29,6 +29,7 @@ import (
 type ChannelConfig struct {
 	URL      string `json:"url"`
 	Priority int    `json:"priority,omitempty"`
+	ChatID   string `json:"chat_id,omitempty"`
 }
 
 // SecretCipher chiffre/déchiffre les jetons des canaux de notification (AES-256-GCM).
@@ -328,6 +329,75 @@ func (d *ChannelDispatcher) sendOne(ctx context.Context, ch domain.NotificationC
 			req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(secret))
 		}
 		return d.doReq(req, "ntfy")
+
+	case "discord":
+		if err := validateChannelURL(targetURL, d.allowLoopback); err != nil {
+			return fmt.Errorf("Discord : %w", err)
+		}
+		title := ev.Title
+		if title == "" {
+			title = "MoeNito"
+		}
+		if ev.AgentName != "" && !strings.Contains(title, ev.AgentName) {
+			title = fmt.Sprintf("[%s] %s", ev.AgentName, title)
+		}
+		color := 0x7c3aed
+		if ev.Severity == "critical" || ev.Type == domain.EventAgentOffline {
+			color = 0xef4444
+		} else if ev.Type == domain.EventAlertResolved || ev.Type == domain.EventAgentOnline {
+			color = 0x10b981
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"embeds": []map[string]any{{
+				"title":       title,
+				"description": ev.Message,
+				"color":       color,
+			}},
+		})
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		return d.doReq(req, "Discord")
+
+	case "telegram":
+		botToken := strings.TrimSpace(secret)
+		if botToken == "" {
+			return errors.New("jeton de bot Telegram manquant")
+		}
+		chatID := strings.TrimSpace(cfg.ChatID)
+		if chatID == "" {
+			return errors.New("identifiant de chat Telegram (chat_id) manquant")
+		}
+		baseURL := targetURL
+		if baseURL == "" {
+			baseURL = "https://api.telegram.org"
+		}
+		if err := validateChannelURL(baseURL, d.allowLoopback); err != nil {
+			return fmt.Errorf("Telegram : %w", err)
+		}
+		title := ev.Title
+		if title == "" {
+			title = "MoeNito"
+		}
+		if ev.AgentName != "" && !strings.Contains(title, ev.AgentName) {
+			title = fmt.Sprintf("[%s] %s", ev.AgentName, title)
+		}
+		text := title
+		if ev.Message != "" {
+			text += "\n" + ev.Message
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"chat_id": chatID,
+			"text":    text,
+		})
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/bot%s/sendMessage", baseURL, botToken), bytes.NewReader(payload))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		return d.doReq(req, "Telegram")
 
 	case "webhook":
 		if err := validateChannelURL(targetURL, d.allowLoopback); err != nil {

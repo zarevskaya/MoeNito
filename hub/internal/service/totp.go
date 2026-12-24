@@ -28,6 +28,15 @@ func FormatTOTPURI(username, secret string) string {
 	return fmt.Sprintf("otpauth://totp/%s?secret=%s&issuer=MoeNito&algorithm=SHA1&digits=6&period=30", label, secret)
 }
 
+// GenerateTOTPCode calcule le code TOTP 6 chiffres à un instant donné.
+func GenerateTOTPCode(secret string, now time.Time) (string, error) {
+	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ToUpper(strings.TrimSpace(secret)))
+	if err != nil || len(key) == 0 {
+		return "", fmt.Errorf("invalid totp secret")
+	}
+	return computeTOTP(key, uint64(now.Unix()/30)), nil
+}
+
 // VerifyTOTPCode valide un code 6 chiffres avec tolérance ±1 fenêtre de 30 s.
 func VerifyTOTPCode(secret, code string, now time.Time) bool {
 	_, ok := VerifyTOTPCodeWithStep(secret, code, now)

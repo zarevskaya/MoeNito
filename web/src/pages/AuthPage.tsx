@@ -3,10 +3,19 @@ import { Lock } from 'lucide-react';
 import { api } from '../lib/api';
 import { Button, Card, Input } from '../components/ui/Primitives';
 
-export function AuthPage({ needsSetup, onSuccess }: { needsSetup: boolean; onSuccess: () => void }) {
+export function AuthPage({
+  needsSetup,
+  setupCodeRequired = false,
+  onSuccess,
+}: {
+  needsSetup: boolean;
+  setupCodeRequired?: boolean;
+  onSuccess: () => void;
+}) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [setupCode, setSetupCode] = useState('');
   const [totpRequired, setTotpRequired] = useState(false);
   const [totpCode, setTotpCode] = useState('');
   const [error, setError] = useState('');
@@ -22,7 +31,7 @@ export function AuthPage({ needsSetup, onSuccess }: { needsSetup: boolean; onSuc
     setLoading(true);
     try {
       if (needsSetup) {
-        await api.setup(username, password);
+        await api.setup(username, password, setupCodeRequired ? setupCode : undefined);
       } else {
         await api.login(username, password, totpRequired ? totpCode : undefined);
       }
@@ -52,6 +61,22 @@ export function AuthPage({ needsSetup, onSuccess }: { needsSetup: boolean; onSuc
         </div>
 
         <form onSubmit={submit} className="space-y-4">
+          {needsSetup && setupCodeRequired && (
+            <div>
+              <label className="block text-xs font-medium text-zinc-500 mb-1.5">
+                Code d’installation <span className="text-zinc-400">(affiché dans les logs Docker)</span>
+              </label>
+              <Input
+                placeholder="XXXX-XXXX"
+                value={setupCode}
+                onChange={(e) => setSetupCode(e.target.value.toUpperCase())}
+                required
+                autoFocus
+                autoComplete="off"
+                className="font-mono tracking-wider"
+              />
+            </div>
+          )}
           <div>
             <label className="block text-xs font-medium text-zinc-500 mb-1.5">Identifiant</label>
             <Input
@@ -83,17 +108,16 @@ export function AuthPage({ needsSetup, onSuccess }: { needsSetup: boolean; onSuc
           )}
           {!needsSetup && totpRequired && (
             <div>
-              <label className="block text-xs font-medium text-zinc-500 mb-1.5">Code 2FA (6 chiffres)</label>
+              <label className="block text-xs font-medium text-zinc-500 mb-1.5">Code 2FA (6 chiffres ou code de secours)</label>
               <Input
-                inputMode="numeric"
-                pattern="[0-9]{6}"
-                maxLength={6}
-                placeholder="123456"
+                maxLength={16}
+                placeholder="123456 ou XXXX-XXXX"
                 value={totpCode}
-                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                onChange={(e) => setTotpCode(e.target.value.toUpperCase().replace(/[^0-9A-Z-]/g, '').slice(0, 16))}
                 required
                 autoFocus
                 autoComplete="one-time-code"
+                className="font-mono"
               />
             </div>
           )}

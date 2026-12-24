@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -65,5 +66,20 @@ func TestRetentionRunOncePurgesExpiredSessions(t *testing.T) {
 	}
 	if s, _ := sessionRepo.Get(ctx, validHash); s == nil {
 		t.Fatalf("expected valid session to remain")
+	}
+
+	// Auto backup creates daily file and rotates keeping at most 2
+	bdir := filepath.Join(dir, "backups")
+	ret.SetAutoBackup(sqlDB, bdir, 2)
+	ret.RunAutoBackupIfDue(ctx, time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC))
+	ret.RunAutoBackupIfDue(ctx, time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC))
+	ret.RunAutoBackupIfDue(ctx, time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC))
+
+	entries, err := os.ReadDir(bdir)
+	if err != nil {
+		t.Fatalf("readdir backups: %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 rotated backups, got %d", len(entries))
 	}
 }

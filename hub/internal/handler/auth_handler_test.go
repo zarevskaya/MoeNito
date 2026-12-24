@@ -160,3 +160,77 @@ func TestAuthCSRFMiddleware(t *testing.T) {
 		t.Fatalf("expected 200 with X-Requested-With, got %d", rec.Code)
 	}
 }
+
+func TestSetupCodeAndTOTPBackupCodes(t *testing.T) {
+	h, authSvc := newTestAuthHandler(t)
+	code, err := authSvc.InitSetupCode(httptest.NewRequest(http.MethodGet, "/", nil).Context())
+	if err != nil || code == "" {
+		t.Fatalf("InitSetupCode failed: %q err=%v", code, err)
+	}
+
+	// Wrong setup code -> 403
+	rec := httptest.NewRecorder()
+	h.Setup(rec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", strings.NewReader(`{"username":"admin","password":"StrongPassword!2026","setup_code":"WRONG-CODE"}`)))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for wrong setup code, got %d", rec.Code)
+	}
+
+	// Valid setup code -> 201
+	body, _ := json.Marshal(map[string]string{
+		"username":   "admin",
+		"password":   "StrongPassword!2026",
+		"setup_code": code,
+	})
+	rec = httptest.NewRecorder()
+	h.Setup(rec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", bytes.NewReader(body)))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 with valid setup code, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Enable 2FA & retrieve 10 backup codes
+	rec = httptest.NewRecorder()
+	h.TOTPSetup(rec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/totp/setup", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("totp setup failed: %d", rec.Code)
+	}
+	var setupRes struct {
+		Secret string `json:"secret"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &setupRes)
+	totpNow, err := service.GenerateTOTPCode(setupRes.Secret, time.Now())
+	if err != nil {
+		t.Fatalf("GenerateTOTPCode: %v", err)
+	}
+
+	enBody, _ := json.Marshal(map[string]string{"code": totpNow})
+	rec = httptest.NewRecorder()
+	h.TOTPEnable(rec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/totp/enable", bytes.NewReader(enBody)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("totp enable failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var enRes struct {
+		OK          bool     `json:"ok"`
+		BackupCodes []string `json:"backup_codes"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &enRes)
+	if !enRes.OK || len(enRes.BackupCodes) != 10 {
+		t.Fatalf("expected 10 backup codes, got %+v", enRes)
+	}
+
+	// Login with backup code succeeds once, then fails on replay
+	loginBody, _ := json.Marshal(map[string]string{
+		"username":  "admin",
+		"password":  "StrongPassword!2026",
+		"totp_code": enRes.BackupCodes[0],
+	})
+	rec = httptest.NewRecorder()
+	h.Login(rec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(loginBody)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with backup code, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	h.Login(rec, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(loginBody)))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on replayed backup code, got %d", rec.Code)
+	}
+}

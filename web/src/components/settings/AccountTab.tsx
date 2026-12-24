@@ -22,6 +22,8 @@ export function AccountTab({
   const [totpBusy, setTotpBusy] = useState(false);
   const [totpMsg, setTotpMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copiedSecret, setCopiedSecret] = useState(false);
+  const [backupCodes, setBackupCodes] = useState<string[] | null>(null);
+  const [copiedBackups, setCopiedBackups] = useState(false);
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,11 +69,12 @@ export function AccountTab({
     setTotpMsg(null);
     setTotpBusy(true);
     try {
-      await api.totpEnable(totpCode);
+      const res = await api.totpEnable(totpCode);
       onTotpChange(true);
       setTotpSetup(null);
       setTotpCode('');
-      setTotpMsg({ type: 'ok', text: 'Double authentification (2FA TOTP) activée !' });
+      setBackupCodes(res.backup_codes && res.backup_codes.length > 0 ? res.backup_codes : null);
+      setTotpMsg({ type: 'ok', text: 'Double authentification (2FA TOTP) activée ! Conservez bien vos codes de secours ci-dessous.' });
     } catch (err) {
       setTotpMsg({ type: 'err', text: err instanceof Error ? err.message : 'Code invalide' });
     } finally {
@@ -218,6 +221,36 @@ export function AccountTab({
               </Button>
             </div>
           </form>
+        )}
+
+        {backupCodes && backupCodes.length > 0 && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                Codes de secours 2FA (affichés une seule fois — chaque code est utilisable une seule fois) :
+              </p>
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                onClick={() => {
+                  void navigator.clipboard.writeText(backupCodes.join('\n'));
+                  setCopiedBackups(true);
+                  setTimeout(() => setCopiedBackups(false), 2000);
+                }}
+              >
+                {copiedBackups ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedBackups ? 'Copié' : 'Copier tous les codes'}
+              </Button>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              {backupCodes.map((c) => (
+                <div key={c} className="rounded-lg bg-zinc-950 text-zinc-100 px-2.5 py-1.5 text-center font-mono text-xs select-all">
+                  {c}
+                </div>
+              ))}
+            </div>
+          </div>
         )}
 
         {totpEnabled && (

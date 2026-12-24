@@ -39,11 +39,11 @@ func TestAuthArgon2AndSession(t *testing.T) {
 	if err != nil || !needs {
 		t.Fatalf("expected needs setup, got %v %v", needs, err)
 	}
-	u, tok, err := auth.SetupAdmin(ctx, "admin", "supersecretpassword", "127.0.0.1", "test")
+	u, tok, err := auth.SetupAdmin(ctx, "admin", "supersecretpassword", "", "127.0.0.1", "test")
 	if err != nil || u == nil || tok == "" {
 		t.Fatalf("setup admin failed: %v", err)
 	}
-	if _, _, err := auth.SetupAdmin(ctx, "admin2", "supersecretpassword", "127.0.0.1", "test"); err == nil {
+	if _, _, err := auth.SetupAdmin(ctx, "admin2", "supersecretpassword", "", "127.0.0.1", "test"); err == nil {
 		t.Fatalf("expected ErrAlreadySetup on second admin")
 	}
 	got, err := auth.Authenticate(ctx, tok)

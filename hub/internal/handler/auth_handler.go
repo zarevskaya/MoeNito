@@ -32,27 +32,37 @@ func (h *AuthHandler) Status(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"needs_setup":   needsSetup,
-		"authenticated": user != nil,
-		"user":          user,
-		"version":       h.version,
+		"needs_setup":         needsSetup,
+		"setup_code_required": needsSetup && h.auth.SetupCodeRequired(),
+		"authenticated":       user != nil,
+		"user":                user,
+		"version":             h.version,
 	})
 }
 
 func (h *AuthHandler) Setup(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r, h.cfg.TrustProxy)
+	if !h.limiter.allow(ip) {
+		writeErr(w, http.StatusTooManyRequests, "Trop de tentatives, réessayez dans 15 minutes")
+		return
+	}
 	var body struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
+		Username  string `json:"username"`
+		Password  string `json:"password"`
+		SetupCode string `json:"setup_code"`
 	}
 	if err := decodeJSON(r, &body, 8<<10); err != nil {
 		writeErr(w, http.StatusBadRequest, "Requête JSON invalide")
 		return
 	}
-	u, token, err := h.auth.SetupAdmin(r.Context(), body.Username, body.Password, clientIP(r, h.cfg.TrustProxy), r.UserAgent())
+	u, token, err := h.auth.SetupAdmin(r.Context(), body.Username, body.Password, body.SetupCode, ip, r.UserAgent())
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrAlreadySetup):
 			writeErr(w, http.StatusConflict, "Le compte administrateur existe déjà")
+		case errors.Is(err, service.ErrInvalidSetupCode):
+			h.limiter.fail(ip)
+			writeErr(w, http.StatusForbidden, "Code d'installation incorrect (consultez les logs Docker du Hub)")
 		case errors.Is(err, service.ErrWeakPassword):
 			writeErr(w, http.StatusBadRequest, "Le mot de passe doit contenir au moins 10 caractères")
 		case errors.Is(err, service.ErrInvalidUsername):
@@ -62,6 +72,7 @@ func (h *AuthHandler) Setup(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	h.limiter.reset(ip)
 	setSessionCookie(w, r, h.cfg, token)
 	writeJSON(w, http.StatusCreated, map[string]any{"user": u})
 }
@@ -170,13 +181,14 @@ func (h *AuthHandler) TOTPEnable(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "Requête JSON invalide")
 		return
 	}
-	if err := h.auth.ConfirmTOTPEnable(r.Context(), body.Code); err != nil {
+	backupCodes, err := h.auth.ConfirmTOTPEnable(r.Context(), body.Code)
+	if err != nil {
 		h.limiter.fail(ip)
 		writeErr(w, http.StatusBadRequest, "Code 2FA invalide")
 		return
 	}
 	h.limiter.reset(ip)
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "backup_codes": backupCodes})
 }
 
 func (h *AuthHandler) TOTPDisable(w http.ResponseWriter, r *http.Request) {

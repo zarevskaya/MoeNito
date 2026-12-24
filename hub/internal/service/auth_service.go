@@ -29,7 +29,10 @@ var (
 	ErrTOTPRequired       = errors.New("totp code required")
 	ErrInvalidTOTP        = errors.New("invalid totp code")
 	ErrTOTPUnavailable    = errors.New("totp verification unavailable")
+	ErrInvalidSetupCode   = errors.New("invalid setup code")
 )
+
+const humanCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 // Hash factice Argon2id (mêmes paramètres) utilisé lorsque l'utilisateur n'existe pas,
 // afin d'éviter toute énumération du nom d'utilisateur par canal temporel.
@@ -51,6 +54,49 @@ type AuthService struct {
 	sessionTTL   time.Duration
 	totpMu       sync.Mutex
 	lastTOTPStep int64
+	setupMu      sync.Mutex
+	setupCode    string
+}
+
+func generateHumanCode() (string, error) {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	chars := make([]byte, 8)
+	for i := range b {
+		chars[i] = humanCodeAlphabet[int(b[i])%len(humanCodeAlphabet)]
+	}
+	return string(chars[:4]) + "-" + string(chars[4:]), nil
+}
+
+func normalizeHumanCode(raw string) string {
+	s := strings.ToUpper(strings.TrimSpace(raw))
+	s = strings.ReplaceAll(s, "-", "")
+	s = strings.ReplaceAll(s, " ", "")
+	return s
+}
+
+// InitSetupCode génère un code d'installation unique si aucun compte admin n'existe encore.
+func (s *AuthService) InitSetupCode(ctx context.Context) (string, error) {
+	needs, err := s.NeedsSetup(ctx)
+	if err != nil || !needs {
+		return "", err
+	}
+	code, err := generateHumanCode()
+	if err != nil {
+		return "", err
+	}
+	s.setupMu.Lock()
+	s.setupCode = code
+	s.setupMu.Unlock()
+	return code, nil
+}
+
+func (s *AuthService) SetupCodeRequired() bool {
+	s.setupMu.Lock()
+	defer s.setupMu.Unlock()
+	return s.setupCode != ""
 }
 
 func NewAuthService(users *repository.UserRepo, sessions *repository.SessionRepo, ttl time.Duration, settings *repository.SettingsRepo, cipher *notifiers.SecretCipher) *AuthService {
@@ -65,13 +111,23 @@ func (s *AuthService) NeedsSetup(ctx context.Context) (bool, error) {
 	return !has, err
 }
 
-func (s *AuthService) SetupAdmin(ctx context.Context, username, password, ip, ua string) (*domain.User, string, error) {
+func (s *AuthService) SetupAdmin(ctx context.Context, username, password, setupCode, ip, ua string) (*domain.User, string, error) {
 	has, err := s.users.HasAny(ctx)
 	if err != nil {
 		return nil, "", err
 	}
 	if has {
 		return nil, "", ErrAlreadySetup
+	}
+	s.setupMu.Lock()
+	expectedCode := s.setupCode
+	s.setupMu.Unlock()
+	if expectedCode != "" {
+		want := normalizeHumanCode(expectedCode)
+		got := normalizeHumanCode(setupCode)
+		if len(got) != len(want) || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+			return nil, "", ErrInvalidSetupCode
+		}
 	}
 	username = strings.TrimSpace(username)
 	if len(username) < 2 || len(username) > 48 {
@@ -89,6 +145,9 @@ func (s *AuthService) SetupAdmin(ctx context.Context, username, password, ip, ua
 	if err != nil {
 		return nil, "", err
 	}
+	s.setupMu.Lock()
+	s.setupCode = ""
+	s.setupMu.Unlock()
 	token, err := s.createSession(ctx, u.ID, ip, ua, now)
 	if err != nil {
 		return nil, "", err
@@ -116,7 +175,7 @@ func (s *AuthService) Login(ctx context.Context, username, password, totpCode, i
 		if strings.TrimSpace(totpCode) == "" {
 			return nil, "", ErrTOTPRequired
 		}
-		if !s.verifyAndConsumeTOTP(ctx, secret, totpCode) {
+		if !s.verifyAndConsumeTOTP(ctx, secret, totpCode) && !s.verifyAndConsumeBackupCode(ctx, totpCode) {
 			return nil, "", ErrInvalidTOTP
 		}
 	}
@@ -179,36 +238,46 @@ func (s *AuthService) BeginTOTPSetup(ctx context.Context) (secret, uri string, e
 	return secret, FormatTOTPURI(u.Username, secret), nil
 }
 
-func (s *AuthService) ConfirmTOTPEnable(ctx context.Context, code string) error {
+func (s *AuthService) ConfirmTOTPEnable(ctx context.Context, code string) ([]string, error) {
 	if s.settings == nil || s.cipher == nil {
-		return errors.New("stockage TOTP indisponible")
+		return nil, errors.New("stockage TOTP indisponible")
 	}
 	all, err := s.settings.GetAll(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var encPending string
 	if raw, ok := all["admin_totp_pending"]; ok {
 		_ = json.Unmarshal(raw, &encPending)
 	}
 	if encPending == "" {
-		return errors.New("aucune configuration 2FA en attente")
+		return nil, errors.New("aucune configuration 2FA en attente")
 	}
 	secret, err := s.cipher.Decrypt("admin_totp_pending", encPending)
 	if err != nil {
-		return errors.New("secret 2FA invalide")
+		return nil, errors.New("secret 2FA invalide")
 	}
 	step, ok := VerifyTOTPCodeWithStep(secret, code, time.Now())
 	if !ok {
-		return ErrInvalidTOTP
+		return nil, ErrInvalidTOTP
 	}
 	encFinal, err := s.cipher.Encrypt("admin_totp_secret", secret)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	backupCodes := make([]string, 0, 10)
+	backupHashes := make([]string, 0, 10)
+	for i := 0; i < 10; i++ {
+		bc, err := generateHumanCode()
+		if err != nil {
+			return nil, err
+		}
+		backupCodes = append(backupCodes, bc)
+		backupHashes = append(backupHashes, HashToken(normalizeHumanCode(bc)))
 	}
 	now := time.Now().Unix()
 	if err := s.settings.Set(ctx, "admin_totp_secret", encFinal, now); err != nil {
-		return err
+		return nil, err
 	}
 	s.totpMu.Lock()
 	if step > s.lastTOTPStep {
@@ -217,7 +286,48 @@ func (s *AuthService) ConfirmTOTPEnable(ctx context.Context, code string) error 
 	s.totpMu.Unlock()
 	_ = s.settings.Set(ctx, "admin_totp_last_step", step, now)
 	_ = s.settings.Set(ctx, "admin_totp_pending", "", now)
-	return nil
+	_ = s.settings.Set(ctx, "admin_totp_backup_codes", backupHashes, now)
+	return backupCodes, nil
+}
+
+func (s *AuthService) verifyAndConsumeBackupCode(ctx context.Context, rawCode string) bool {
+	if s.settings == nil {
+		return false
+	}
+	norm := normalizeHumanCode(rawCode)
+	if len(norm) != 8 {
+		return false
+	}
+	wantHash := HashToken(norm)
+
+	s.totpMu.Lock()
+	defer s.totpMu.Unlock()
+
+	all, err := s.settings.GetAll(ctx)
+	if err != nil {
+		return false
+	}
+	raw, ok := all["admin_totp_backup_codes"]
+	if !ok {
+		return false
+	}
+	var hashes []string
+	if err := json.Unmarshal(raw, &hashes); err != nil || len(hashes) == 0 {
+		return false
+	}
+	matched := -1
+	for i, h := range hashes {
+		if len(h) == len(wantHash) && subtle.ConstantTimeCompare([]byte(h), []byte(wantHash)) == 1 {
+			matched = i
+			break
+		}
+	}
+	if matched < 0 {
+		return false
+	}
+	remaining := append(hashes[:matched], hashes[matched+1:]...)
+	_ = s.settings.Set(ctx, "admin_totp_backup_codes", remaining, time.Now().Unix())
+	return true
 }
 
 func (s *AuthService) DisableTOTP(ctx context.Context, password string) error {
@@ -234,6 +344,7 @@ func (s *AuthService) DisableTOTP(ctx context.Context, password string) error {
 	s.totpMu.Unlock()
 	_ = s.settings.Set(ctx, "admin_totp_last_step", int64(0), now)
 	_ = s.settings.Set(ctx, "admin_totp_pending", "", now)
+	_ = s.settings.Set(ctx, "admin_totp_backup_codes", []string{}, now)
 	return s.settings.Set(ctx, "admin_totp_secret", "", now)
 }
 

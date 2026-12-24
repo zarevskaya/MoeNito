@@ -420,7 +420,13 @@ export function App() {
   }
 
   if (auth.needs_setup || !auth.authenticated) {
-    return <AuthPage needsSetup={auth.needs_setup} onSuccess={loadAuth} />;
+    return (
+      <AuthPage
+        needsSetup={auth.needs_setup}
+        setupCodeRequired={Boolean(auth.setup_code_required)}
+        onSuccess={loadAuth}
+      />
+    );
   }
 
   const selectedAgent = selectedAgentId ? agents.find((a) => a.id === selectedAgentId) ?? null : null;
