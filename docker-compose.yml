@@ -48,7 +48,7 @@ services:
     image: tecnativa/docker-socket-proxy:0.3.0
     container_name: moenito-docker-proxy
     restart: unless-stopped
-    read_only: true
+    # Note : pas de read_only car docker-socket-proxy génère /usr/local/etc/haproxy/haproxy.cfg au démarrage
     tmpfs:
       - /run
       - /tmp

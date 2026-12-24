@@ -103,12 +103,12 @@ name: moenito-agent
 
 services:
   docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy:0.3
+    image: tecnativa/docker-socket-proxy:0.3.0
     container_name: moenito-socket-proxy
     restart: unless-stopped
-    read_only: true
     tmpfs:
       - /run
+      - /tmp
     environment:
       CONTAINERS: "1"
       POST: "0"
