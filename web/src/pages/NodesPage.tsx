@@ -35,6 +35,7 @@ export function NodesPage({
   const [copied, setCopied] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
+  const [error, setError] = useState('');
 
   // Ferme automatiquement la fenêtre docker-compose dès que l'agent passe en ligne
   useEffect(() => {
@@ -50,12 +51,15 @@ export function NodesPage({
     e.preventDefault();
     if (!name.trim()) return;
     setBusy(true);
+    setError('');
     try {
       const res = await api.createAgent(name.trim());
       setConnectedNotice(null);
       setCreated({ id: res.agent.id, name: res.agent.name, token: res.token, compose: res.compose_snippet });
       setName('');
       onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de créer le serveur');
     } finally {
       setBusy(false);
     }
@@ -70,21 +74,35 @@ export function NodesPage({
     const next = editingName.trim();
     setEditingId(null);
     if (!next || next === a.name) return;
-    await api.renameAgent(a.id, next);
-    onChanged();
+    setError('');
+    try {
+      await api.renameAgent(a.id, next);
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de renommer le serveur');
+    }
   };
 
   const remove = async (a: Agent) => {
     if (!window.confirm(`Supprimer le serveur « ${a.name} » et son historique ?`)) return;
-    await api.deleteAgent(a.id);
-    onChanged();
+    setError('');
+    try {
+      await api.deleteAgent(a.id);
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de supprimer le serveur');
+    }
   };
 
   const copyCompose = async () => {
     if (!created) return;
-    await navigator.clipboard.writeText(created.compose);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(created.compose);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError('Impossible de copier dans le presse-papiers');
+    }
   };
 
   const onlineCount = agents.filter((a) => a.status === 'online').length;
@@ -105,6 +123,15 @@ export function NodesPage({
           </p>
         </div>
       </div>
+
+      {error && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-400 flex items-center justify-between gap-2">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError('')} className="hover:text-red-300">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       {/* Statistiques globales du parc */}
       {agents.length > 0 && (

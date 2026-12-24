@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -24,8 +27,15 @@ import (
 var version = "dev"
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	healthcheck := flag.Bool("healthcheck", false, "run HTTP healthcheck against local hub and exit")
+	flag.Parse()
+
 	cfg := config.Load()
+	if *healthcheck {
+		os.Exit(runHealthcheck(cfg))
+	}
+
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
 	sqlDB, err := db.Open(cfg.DBPath)
 	if err != nil {
@@ -68,6 +78,9 @@ func main() {
 	authSvc := service.NewAuthService(userRepo, sessionRepo, cfg.SessionTTL, settingsRepo, notifCipher)
 	agentSvc := service.NewAgentService(agentRepo, metricsRepo, state)
 	osUpdateSvc := service.NewOSUpdateService(osJobRepo, agentRepo, state)
+	if err := osUpdateSvc.MarkOrphanJobsInterrupted(context.Background()); err != nil {
+		logger.Warn("failed to mark orphan os jobs interrupted at startup", "error", err)
+	}
 	alertSvc := service.NewAlertService(alertRepo, agentRepo, bus)
 	ingestSvc := service.NewIngestService(agentRepo, metricsRepo, alertSvc, state, bus)
 	retentionSvc := service.NewRetentionService(metricsRepo, sessionRepo, osJobRepo, alertSvc, cfg.RetentionRaw, cfg.Retention5m, cfg.Retention1h, logger)
@@ -128,4 +141,22 @@ func main() {
 		logger.Warn("http server shutdown incomplete", "error", err)
 	}
 	bgWG.Wait()
+}
+
+func runHealthcheck(cfg *config.Config) int {
+	host := cfg.Bind
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	u := fmt.Sprintf("http://%s/healthz", net.JoinHostPort(host, strconv.Itoa(cfg.Port)))
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get(u)
+	if err != nil {
+		return 1
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 1
+	}
+	return 0
 }

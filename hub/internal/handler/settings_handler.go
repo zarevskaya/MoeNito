@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -49,6 +50,7 @@ type SettingsHandler struct {
 	cfg        *config.Config
 	cipher     *notifiers.SecretCipher
 	dispatcher *notifiers.ChannelDispatcher
+	backupMu   sync.Mutex
 }
 
 func NewSettingsHandler(repo *repository.SettingsRepo, alerts *service.AlertService, db *sql.DB, state *hubstate.Registry, cfg *config.Config, cipher *notifiers.SecretCipher, dispatcher *notifiers.ChannelDispatcher) *SettingsHandler {
@@ -62,8 +64,7 @@ func (h *SettingsHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Ne jamais exposer les secrets TOTP internes dans /api/v1/settings
-	delete(all, "admin_totp_secret")
-	delete(all, "admin_totp_pending")
+	stripInternalSettings(all)
 
 	channels, err := h.repo.ListChannels(r.Context())
 	if err != nil {
@@ -106,8 +107,7 @@ func (h *SettingsHandler) ExportConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "Export impossible")
 		return
 	}
-	delete(all, "admin_totp_secret")
-	delete(all, "admin_totp_pending")
+	stripInternalSettings(all)
 	channels, _ := h.repo.ListChannels(r.Context())
 	var rules []domain.AlertRule
 	if h.alerts != nil {
@@ -256,11 +256,23 @@ func (h *SettingsHandler) ImportConfig(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func stripInternalSettings(all map[string]json.RawMessage) {
+	delete(all, "admin_totp_secret")
+	delete(all, "admin_totp_pending")
+	delete(all, "admin_totp_last_step")
+}
+
 func (h *SettingsHandler) BackupDB(w http.ResponseWriter, r *http.Request) {
 	if h.db == nil {
 		writeErr(w, http.StatusInternalServerError, "Base de données indisponible")
 		return
 	}
+	if !h.backupMu.TryLock() {
+		writeErr(w, http.StatusTooManyRequests, "Une sauvegarde est déjà en cours")
+		return
+	}
+	defer h.backupMu.Unlock()
+
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
 	backupDir := os.TempDir()

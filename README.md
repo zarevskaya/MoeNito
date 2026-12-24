@@ -108,7 +108,7 @@ services:
       - moenito-agent-net
 
   agent:
-    image: ghcr.io/zarevskaya/moenito-agent:0.7.0
+    image: ghcr.io/zarevskaya/moenito-agent:0.8.7
     container_name: moenito-agent
     restart: unless-stopped
     read_only: true
@@ -137,6 +137,17 @@ networks:
 ```
 
 > **Astuce** : si Docker n’est pas installé sur une machine surveillée, indiquez simplement `MOENITO_DISABLE_DOCKER: "true"` et retirez la ligne `/var/run/docker.sock`.
+
+---
+
+## Sécurité
+
+MoeNito est conçu pour rester simple tout en protégeant votre infrastructure :
+
+- **Authentification & 2FA** : l’interface est protégée par un compte administrateur unique et vous pouvez activer la double authentification (2FA par application d’authentification) dans **Paramètres**.
+- **Chiffrement des secrets** : vos jetons de notification (Gotify, Webhook…) sont chiffrés en base grâce à la clé `MOENITO_SECRET_KEY` configurée dans `.env`.
+- **Agent en lecture seule** : le conteneur Agent fonctionne sans privilèges (`read_only`, `cap_drop: ALL`) et ne peut pas modifier votre serveur. Chaque agent dispose de son propre jeton unique pour communiquer avec le Hub.
+- **Service compagnon `moenito-updater` encadré** : s’il est installé pour les mises à jour système, Fail2ban ou SMART, il n’autorise qu’une liste stricte d’actions prédéfinies (mises à jour `apt`, redémarrage, configuration Fail2ban, lecture SMART) et refuse toute autre commande.
 
 ---
 

@@ -40,6 +40,14 @@ func (r *OSJobRepo) FinishWithLogs(ctx context.Context, id, status, errMsg, logs
 	return err
 }
 
+func (r *OSJobRepo) MarkOrphansInterrupted(ctx context.Context) error {
+	now := time.Now().Unix()
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE os_update_jobs SET status = 'error', error = 'interrupted', finished_at = ? WHERE status = 'running'`,
+		now)
+	return err
+}
+
 func (r *OSJobRepo) PurgeOlderThan(ctx context.Context, cutoff int64) error {
 	_, err := r.db.ExecContext(ctx, `DELETE FROM os_update_jobs WHERE started_at < ?`, cutoff)
 	return err

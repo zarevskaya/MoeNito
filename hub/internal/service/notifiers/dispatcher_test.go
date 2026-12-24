@@ -22,6 +22,12 @@ func TestSecretCipherAndGotifyDispatch(t *testing.T) {
 	if err := ValidateChannelURL("http://169.254.169.254/latest/meta-data"); err == nil {
 		t.Fatal("expected metadata link-local IP to be rejected")
 	}
+	if err := ValidateChannelURL("http://127.0.0.1:8080/hook"); err == nil {
+		t.Fatal("expected loopback IPv4 to be rejected")
+	}
+	if err := ValidateChannelURL("http://[::1]:8080/hook"); err == nil {
+		t.Fatal("expected loopback IPv6 to be rejected")
+	}
 	if err := ValidateChannelURL("file:///etc/passwd"); err == nil {
 		t.Fatal("expected non-http scheme to be rejected")
 	}
@@ -73,6 +79,7 @@ func TestSecretCipherAndGotifyDispatch(t *testing.T) {
 	}
 
 	disp := NewChannelDispatcher(repo, cipher, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	disp.allowLoopback = true
 	if err := disp.Notify(context.Background(), domain.Event{
 		Type:      domain.EventAgentOffline,
 		Severity:  "critical",

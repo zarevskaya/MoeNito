@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Plus, Trash2 } from 'lucide-react';
+import { Bell, Plus, Trash2, X } from 'lucide-react';
 import { api, type Agent, type AlertEvent, type AlertRule } from '../lib/api';
 import { fmtAgo } from '../lib/format';
 import { Badge, Button, Card, Input, Select } from '../components/ui/Primitives';
@@ -26,12 +26,18 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
   const [metric, setMetric] = useState<AlertRule['metric']>('cpu_pct');
   const [threshold, setThreshold] = useState('90');
   const [forSec, setForSec] = useState('300');
+  const [error, setError] = useState('');
 
   const load = async () => {
-    const [r, e] = await Promise.all([api.listRules(), api.listAlertEvents()]);
-    setRules(r.rules || []);
-    setEvents(e.events || []);
-    onRefresh();
+    try {
+      setError('');
+      const [r, e] = await Promise.all([api.listRules(), api.listAlertEvents()]);
+      setRules(r.rules || []);
+      setEvents(e.events || []);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de charger les alertes');
+    }
   };
 
   useEffect(() => {
@@ -49,14 +55,39 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
-    await api.createRule({
-      agent_id: agentId || null,
-      metric,
-      operator: 'gt',
-      threshold: BINARY_METRICS.has(metric) ? 0 : Number(threshold) || 0,
-      for_seconds: Number(forSec) || 60,
-    });
-    load();
+    setError('');
+    try {
+      await api.createRule({
+        agent_id: agentId || null,
+        metric,
+        operator: 'gt',
+        threshold: BINARY_METRICS.has(metric) ? 0 : Number(threshold) || 0,
+        for_seconds: Number(forSec) || 60,
+      });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de créer la règle');
+    }
+  };
+
+  const toggleRule = async (ru: AlertRule) => {
+    setError('');
+    try {
+      await api.toggleRule(ru.id, !ru.enabled);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de modifier la règle');
+    }
+  };
+
+  const removeRule = async (ru: AlertRule) => {
+    setError('');
+    try {
+      await api.deleteRule(ru.id);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de supprimer la règle');
+    }
   };
 
   return (
@@ -65,6 +96,15 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
         <h1 className="text-2xl font-bold tracking-tight">Alertes & Seuils</h1>
         <p className="text-sm text-zinc-500 mt-0.5">Définissez vos seuils de surveillance et consultez l’historique des déclenchements.</p>
       </div>
+
+      {error && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-400 flex items-center justify-between gap-2">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError('')} className="hover:text-red-300">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       <Card className="p-4">
         <form onSubmit={create} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
@@ -118,14 +158,14 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
                   <Button
                     size="sm"
                     variant={ru.enabled ? 'default' : 'ghost'}
-                    onClick={async () => { await api.toggleRule(ru.id, !ru.enabled); load(); }}
+                    onClick={() => void toggleRule(ru)}
                   >
                     {ru.enabled ? 'Active' : 'En pause'}
                   </Button>
                   <Button
                     size="sm"
                     variant="danger"
-                    onClick={async () => { await api.deleteRule(ru.id); load(); }}
+                    onClick={() => void removeRule(ru)}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>

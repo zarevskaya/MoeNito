@@ -247,7 +247,7 @@ def send_msg(conn, obj):
     except OSError:
         pass
 
-def stream_cmd(conn, cmd, env):
+def stream_cmd(conn, cmd, env, timeout=1800):
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.DEVNULL,
@@ -258,10 +258,32 @@ def stream_cmd(conn, cmd, env):
         close_fds=True,
         env=env,
     )
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        send_msg(conn, {"type": "log", "line": line.rstrip("\r\n")})
-    return proc.wait()
+    timed_out = threading.Event()
+
+    def _on_timeout():
+        timed_out.set()
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    timer = threading.Timer(timeout, _on_timeout)
+    timer.daemon = True
+    timer.start()
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            send_msg(conn, {"type": "log", "line": line.rstrip("\r\n")})
+        rc = proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        rc = proc.wait()
+    finally:
+        timer.cancel()
+    if timed_out.is_set():
+        send_msg(conn, {"type": "log", "line": f"✗ Commande interrompue après dépassement du délai ({timeout}s)."})
+        return 124
+    return rc
 
 def handle_fail2ban_configure(conn, params, env):
     if not isinstance(params, dict):
@@ -365,6 +387,7 @@ def handle_fail2ban_configure(conn, params, env):
     send_msg(conn, {"type": "done", "ok": True})
 
 def handle_client(conn):
+    conn.settimeout(5.0)
     try:
         data = b""
         while b"\n" not in data and len(data) < 8192:

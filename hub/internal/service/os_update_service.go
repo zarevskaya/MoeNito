@@ -165,7 +165,16 @@ func (s *OSUpdateService) startCommand(ctx context.Context, agentID, action stri
 	if action == protocol.ActionOSReboot {
 		go func() {
 			time.Sleep(10 * time.Second)
-			s.popRunning(agentID, jobID)
+			if logs, ok := s.popRunningOK(agentID, jobID); ok {
+				_ = s.jobs.FinishWithLogs(context.Background(), jobID, "error", "interrupted", logs)
+				s.state.Broadcast("os_job_result", map[string]any{
+					"agent_id": agentID,
+					"job_id":   jobID,
+					"status":   "error",
+					"error":    "interrupted",
+					"ts":       time.Now().Unix(),
+				})
+			}
 		}()
 	}
 
@@ -228,6 +237,10 @@ func (s *OSUpdateService) HandleCommandResult(ctx context.Context, agentID strin
 	})
 }
 
+func (s *OSUpdateService) MarkOrphanJobsInterrupted(ctx context.Context) error {
+	return s.jobs.MarkOrphansInterrupted(ctx)
+}
+
 func (s *OSUpdateService) ListJobs(ctx context.Context, agentID string) ([]repository.OSUpdateJob, error) {
 	return s.jobs.ListByAgent(ctx, agentID, 20)
 }
@@ -259,11 +272,16 @@ func (s *OSUpdateService) OnAgentDisconnected(ctx context.Context, agentID strin
 }
 
 func (s *OSUpdateService) popRunning(agentID, jobID string) string {
+	logs, _ := s.popRunningOK(agentID, jobID)
+	return logs
+}
+
+func (s *OSUpdateService) popRunningOK(agentID, jobID string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if cur, ok := s.running[agentID]; ok && cur != nil && cur.id == jobID {
 		delete(s.running, agentID)
-		return cur.logs.String()
+		return cur.logs.String(), true
 	}
-	return ""
+	return "", false
 }

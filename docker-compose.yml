@@ -2,7 +2,7 @@ name: moenito
 
 services:
   hub:
-    image: ghcr.io/zarevskaya/moenito-hub:${MOENITO_VERSION:-0.8.6}
+    image: ghcr.io/zarevskaya/moenito-hub:${MOENITO_VERSION:-0.8.7}
     # Pour construire localement : décommentez les lignes suivantes
     # build:
     #   context: .
@@ -26,6 +26,7 @@ services:
       MOENITO_COOKIE_SECURE: ${MOENITO_COOKIE_SECURE:-false}
       MOENITO_TRUST_PROXY: ${MOENITO_TRUST_PROXY:-false}
       MOENITO_ALLOWED_ORIGIN: ${MOENITO_ALLOWED_ORIGIN:-}
+      MOENITO_PUBLIC_URL: ${MOENITO_PUBLIC_URL:-}
       MOENITO_SESSION_TTL_HOURS: ${MOENITO_SESSION_TTL_HOURS:-168}
       MOENITO_RETENTION_RAW_HOURS: ${MOENITO_RETENTION_RAW_HOURS:-24}
       MOENITO_RETENTION_5M_DAYS: ${MOENITO_RETENTION_5M_DAYS:-7}
@@ -33,6 +34,12 @@ services:
       MOENITO_SECRET_KEY: ${MOENITO_SECRET_KEY:-}
     volumes:
       - moenito_data:/data
+    healthcheck:
+      test: ["CMD", "/moenito-hub", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     networks:
       - moenito-net
 
@@ -66,7 +73,7 @@ services:
 
   agent:
     profiles: ["agent"]
-    image: ghcr.io/zarevskaya/moenito-agent:${MOENITO_VERSION:-0.8.6}
+    image: ghcr.io/zarevskaya/moenito-agent:${MOENITO_VERSION:-0.8.7}
     # Pour construire localement : décommentez les lignes suivantes
     # build:
     #   context: .

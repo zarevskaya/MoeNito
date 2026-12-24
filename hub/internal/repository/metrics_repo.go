@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 
 	"moenito/hub/internal/domain"
 	"moenito/shared/model"
@@ -91,6 +92,59 @@ func (r *MetricsRepo) LatestSystem(ctx context.Context, agentID string) (*model.
 	_ = json.Unmarshal([]byte(extraRaw), &extra)
 	s.Disks = extra.Disks
 	return &s, extra.Extensions, nil
+}
+
+type LatestAgentSnapshot struct {
+	Metrics    *model.SystemMetrics
+	Extensions map[string]json.RawMessage
+}
+
+// LatestSystemBatch récupère les dernières métriques de plusieurs agents en une seule requête SQL.
+func (r *MetricsRepo) LatestSystemBatch(ctx context.Context, agentIDs []string) (map[string]LatestAgentSnapshot, error) {
+	out := make(map[string]LatestAgentSnapshot, len(agentIDs))
+	if len(agentIDs) == 0 {
+		return out, nil
+	}
+	placeholders := strings.Repeat("?,", len(agentIDs))
+	placeholders = placeholders[:len(placeholders)-1]
+	args := make([]any, len(agentIDs))
+	for i, id := range agentIDs {
+		args[i] = id
+	}
+	query := `
+		SELECT agent_id, cpu_pct, mem_used, mem_total, mem_pct, swap_used, swap_total,
+		       load_1, load_5, load_15, net_rx_bps, net_tx_bps, disk_read_bps, disk_write_bps,
+		       disk_used_pct, uptime_sec, extra_json
+		FROM (
+			SELECT agent_id, cpu_pct, mem_used, mem_total, mem_pct, swap_used, swap_total,
+			       load_1, load_5, load_15, net_rx_bps, net_tx_bps, disk_read_bps, disk_write_bps,
+			       disk_used_pct, uptime_sec, extra_json,
+			       ROW_NUMBER() OVER (PARTITION BY agent_id ORDER BY ts DESC) AS rn
+			FROM metrics_raw
+			WHERE agent_id IN (` + placeholders + `)
+		)
+		WHERE rn = 1`
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var agentID string
+		var s model.SystemMetrics
+		var extraRaw string
+		if err := rows.Scan(&agentID, &s.CPUPct, &s.MemUsed, &s.MemTotal, &s.MemPct, &s.SwapUsed, &s.SwapTotal, &s.Load1, &s.Load5, &s.Load15, &s.NetRxBps, &s.NetTxBps, &s.DiskReadBps, &s.DiskWriteBps, &s.DiskUsedPct, &s.UptimeSec, &extraRaw); err != nil {
+			return nil, err
+		}
+		var extra struct {
+			Disks      []model.DiskStat           `json:"disks"`
+			Extensions map[string]json.RawMessage `json:"extensions"`
+		}
+		_ = json.Unmarshal([]byte(extraRaw), &extra)
+		s.Disks = extra.Disks
+		out[agentID] = LatestAgentSnapshot{Metrics: &s, Extensions: extra.Extensions}
+	}
+	return out, rows.Err()
 }
 
 // QuerySeries lit automatiquement depuis metrics_raw (1h/24h), metrics_5m (7d) ou metrics_1h (30d).

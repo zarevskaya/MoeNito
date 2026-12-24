@@ -82,13 +82,17 @@ func NewSecretCipher(dataDir, secretKey string) (*SecretCipher, error) {
 
 // ValidateChannelURL valide une URL de notification et bloque les schémas dangereux / IP metadata cloud.
 func ValidateChannelURL(rawURL string) error {
+	return validateChannelURL(rawURL, false)
+}
+
+func validateChannelURL(rawURL string, allowLoopback bool) error {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return errors.New("URL invalide (http:// ou https:// requis)")
 	}
 	host := u.Hostname()
 	if ip := net.ParseIP(host); ip != nil {
-		if isBlockedIP(ip) {
+		if isBlockedIPFor(ip, allowLoopback) {
 			return errors.New("adresse IP interdite pour un canal de notification")
 		}
 	}
@@ -99,10 +103,17 @@ func isBlockedIP(ip net.IP) bool {
 	if ip == nil {
 		return true
 	}
-	if ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+	if ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
 		return true
 	}
 	return false
+}
+
+func isBlockedIPFor(ip net.IP, allowLoopback bool) bool {
+	if allowLoopback && ip != nil && ip.IsLoopback() {
+		return false
+	}
+	return isBlockedIP(ip)
 }
 
 func (c *SecretCipher) Encrypt(channelID, plaintext string) (string, error) {
@@ -161,13 +172,19 @@ func (c *SecretCipher) Decrypt(channelID, encoded string) (string, error) {
 
 // ChannelDispatcher envoie les événements vers les canaux actifs configurés en base (Gotify, ntfy, Webhook).
 type ChannelDispatcher struct {
-	repo   *repository.SettingsRepo
-	cipher *SecretCipher
-	client *http.Client
-	log    *slog.Logger
+	repo          *repository.SettingsRepo
+	cipher        *SecretCipher
+	client        *http.Client
+	log           *slog.Logger
+	allowLoopback bool
 }
 
 func NewChannelDispatcher(repo *repository.SettingsRepo, cipher *SecretCipher, log *slog.Logger) *ChannelDispatcher {
+	d := &ChannelDispatcher{
+		repo:   repo,
+		cipher: cipher,
+		log:    log,
+	}
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -180,25 +197,21 @@ func NewChannelDispatcher(repo *repository.SettingsRepo, cipher *SecretCipher, l
 				return nil, errors.New("résolution DNS impossible")
 			}
 			for _, ipAddr := range ips {
-				if isBlockedIP(ipAddr.IP) {
+				if isBlockedIPFor(ipAddr.IP, d.allowLoopback) {
 					return nil, errors.New("connexion refusée vers une adresse IP réservée")
 				}
 			}
 			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
 		},
 	}
-	return &ChannelDispatcher{
-		repo:   repo,
-		cipher: cipher,
-		client: &http.Client{
-			Timeout:   8 * time.Second,
-			Transport: tr,
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				return errors.New("redirections HTTP désactivées pour les notifications")
-			},
+	d.client = &http.Client{
+		Timeout:   8 * time.Second,
+		Transport: tr,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return errors.New("redirections HTTP désactivées pour les notifications")
 		},
-		log: log,
 	}
+	return d
 }
 
 func (d *ChannelDispatcher) Name() string { return "channels" }
@@ -262,7 +275,7 @@ func (d *ChannelDispatcher) sendOne(ctx context.Context, ch domain.NotificationC
 
 	switch ch.Kind {
 	case "gotify":
-		if err := ValidateChannelURL(targetURL); err != nil {
+		if err := validateChannelURL(targetURL, d.allowLoopback); err != nil {
 			return fmt.Errorf("Gotify : %w", err)
 		}
 		if strings.TrimSpace(secret) == "" {
@@ -296,7 +309,7 @@ func (d *ChannelDispatcher) sendOne(ctx context.Context, ch domain.NotificationC
 		return d.doReq(req, "Gotify")
 
 	case "ntfy":
-		if err := ValidateChannelURL(targetURL); err != nil {
+		if err := validateChannelURL(targetURL, d.allowLoopback); err != nil {
 			return fmt.Errorf("ntfy : %w", err)
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, strings.NewReader(ev.Message))
@@ -317,7 +330,7 @@ func (d *ChannelDispatcher) sendOne(ctx context.Context, ch domain.NotificationC
 		return d.doReq(req, "ntfy")
 
 	case "webhook":
-		if err := ValidateChannelURL(targetURL); err != nil {
+		if err := validateChannelURL(targetURL, d.allowLoopback); err != nil {
 			return fmt.Errorf("Webhook : %w", err)
 		}
 		payload, _ := json.Marshal(ev)

@@ -73,16 +73,28 @@ func (s *AgentService) ListWithLatest(ctx context.Context) ([]domain.Agent, erro
 	if err != nil {
 		return nil, err
 	}
+	var missingIDs []string
 	for i := range list {
 		if live := s.state.GetLatest(list[i].ID); live != nil {
 			list[i].Latest = live
 			list[i].Extensions = s.state.GetExtensions(list[i].ID)
-		} else if dbLatest, dbExts, err := s.metrics.LatestSystem(ctx, list[i].ID); err == nil && dbLatest != nil {
-			list[i].Latest = dbLatest
-			list[i].Extensions = dbExts
+		} else {
+			missingIDs = append(missingIDs, list[i].ID)
 		}
 		if s.state.IsOnline(list[i].ID) {
 			list[i].Status = "online"
+		}
+	}
+	if len(missingIDs) > 0 {
+		if snapshots, err := s.metrics.LatestSystemBatch(ctx, missingIDs); err == nil {
+			for i := range list {
+				if list[i].Latest == nil {
+					if snap, ok := snapshots[list[i].ID]; ok && snap.Metrics != nil {
+						list[i].Latest = snap.Metrics
+						list[i].Extensions = snap.Extensions
+					}
+				}
+			}
 		}
 	}
 	return list, nil

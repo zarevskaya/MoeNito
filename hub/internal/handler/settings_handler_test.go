@@ -164,3 +164,67 @@ func TestExportAndImportConfig(t *testing.T) {
 		t.Fatalf("unexpected imported rules: %+v", rules2)
 	}
 }
+
+func TestSettingsGetAndExportFilterTOTPLastStep(t *testing.T) {
+	h, settingsRepo, _, _ := newTestSettingsHandler(t)
+	ctx := context.Background()
+	_ = settingsRepo.Set(ctx, "admin_totp_last_step", int64(12345678), 1700000000)
+
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/settings", nil)
+	getRec := httptest.NewRecorder()
+	h.Get(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("get status %d", getRec.Code)
+	}
+	if strings.Contains(getRec.Body.String(), "admin_totp_last_step") {
+		t.Fatalf("Get leaked admin_totp_last_step")
+	}
+
+	expReq := httptest.NewRequest(http.MethodGet, "/api/v1/settings/export", nil)
+	expRec := httptest.NewRecorder()
+	h.ExportConfig(expRec, expReq)
+	if expRec.Code != http.StatusOK {
+		t.Fatalf("export status %d", expRec.Code)
+	}
+	if strings.Contains(expRec.Body.String(), "admin_totp_last_step") {
+		t.Fatalf("ExportConfig leaked admin_totp_last_step")
+	}
+}
+
+func TestBackupDBConcurrentReturns429(t *testing.T) {
+	h, _, _, _ := newTestSettingsHandler(t)
+	h.backupMu.Lock()
+	defer h.backupMu.Unlock()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/settings/backup", nil)
+	rec := httptest.NewRecorder()
+	h.BackupDB(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 when backup in progress, got %d", rec.Code)
+	}
+}
+
+func TestSecurityHeadersHSTS(t *testing.T) {
+	cfg := &config.Config{TrustProxy: true}
+	mw := securityHeaders(cfg)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// Plain HTTP: no HSTS
+	reqHTTP := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	recHTTP := httptest.NewRecorder()
+	mw.ServeHTTP(recHTTP, reqHTTP)
+	if got := recHTTP.Header().Get("Strict-Transport-Security"); got != "" {
+		t.Fatalf("expected no HSTS on plain HTTP, got %q", got)
+	}
+
+	// HTTPS via trusted proxy: HSTS set
+	reqHTTPS := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	reqHTTPS.Header.Set("X-Forwarded-Proto", "https")
+	recHTTPS := httptest.NewRecorder()
+	mw.ServeHTTP(recHTTPS, reqHTTPS)
+	want := "max-age=31536000; includeSubDomains"
+	if got := recHTTPS.Header().Get("Strict-Transport-Security"); got != want {
+		t.Fatalf("expected HSTS %q, got %q", want, got)
+	}
+}

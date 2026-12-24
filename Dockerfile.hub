@@ -25,4 +25,6 @@ COPY --from=go-builder --chown=65532:65532 /out/data /data
 EXPOSE 8090
 VOLUME ["/data"]
 ENV MOENITO_DATA_DIR=/data MOENITO_PORT=8090 MOENITO_BIND=0.0.0.0 TMPDIR=/tmp
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["/moenito-hub", "-healthcheck"]
 ENTRYPOINT ["/moenito-hub"]
