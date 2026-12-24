@@ -108,7 +108,7 @@ services:
       - moenito-agent-net
 
   agent:
-    image: ghcr.io/zarevskaya/moenito-agent:0.8.7
+    image: ghcr.io/zarevskaya/moenito-agent:0.8.8
     container_name: moenito-agent
     restart: unless-stopped
     read_only: true
