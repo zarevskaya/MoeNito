@@ -137,7 +137,15 @@ func (r *Registry) GetLatest(agentID string) *model.SystemMetrics {
 func (r *Registry) GetExtensions(agentID string) map[string]json.RawMessage {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.extensions[agentID]
+	src := r.extensions[agentID]
+	if len(src) == 0 {
+		return nil
+	}
+	cp := make(map[string]json.RawMessage, len(src))
+	for k, v := range src {
+		cp[k] = v
+	}
+	return cp
 }
 
 func (r *Registry) Remove(agentID string) {

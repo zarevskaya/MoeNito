@@ -70,7 +70,6 @@ func (h *SettingsHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().Unix()
 	allowed := map[string]bool{
-		"theme":              true,
 		"instance_name":      true,
 		"ui_theme":           true,
 		"ui_accent":          true,
@@ -118,6 +117,7 @@ func (h *SettingsHandler) ExportConfig(w http.ResponseWriter, r *http.Request) {
 		"channels":    channels,
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="moenito-config-%s.json"`, time.Now().Format("20060102-150405")))
 	w.WriteHeader(http.StatusOK)
 	enc := json.NewEncoder(w)
@@ -147,6 +147,7 @@ func (h *SettingsHandler) BackupDB(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 
 	w.Header().Set("Content-Type", "application/x-sqlite3")
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="moenito-backup-%s.db"`, time.Now().Format("20060102-150405")))
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, f)

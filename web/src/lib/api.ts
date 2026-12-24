@@ -273,10 +273,14 @@ export interface AuthStatus {
 }
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = { 'X-Requested-With': 'MoeNito' };
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
   const res = await fetch(url, {
     method,
     credentials: 'same-origin',
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
@@ -323,6 +327,26 @@ export const api = {
 
   getSettings: () => req<{ settings: Record<string, unknown>; channels: NotificationChannel[]; retention: { raw_hours: number; '5m_days': number; '1h_days': number } }>('GET', '/api/v1/settings'),
   updateSettings: (patch: Record<string, unknown>) => req<{ ok: boolean }>('PUT', '/api/v1/settings', patch),
+  downloadBackup: async () => {
+    const res = await fetch('/api/v1/settings/backup', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'MoeNito' },
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || `Erreur HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `moenito-backup-${new Date().toISOString().slice(0, 10)}.db`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
   saveChannel: (ch: Partial<NotificationChannel> & { secret?: string }) => req<NotificationChannel>('POST', '/api/v1/notifications/channels', ch),
   testChannel: (id: string) => req<{ ok: boolean }>('POST', `/api/v1/notifications/channels/${encodeURIComponent(id)}/test`),
   deleteChannel: (id: string) => req('DELETE', `/api/v1/notifications/channels/${encodeURIComponent(id)}`),

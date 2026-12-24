@@ -12,7 +12,7 @@ import (
 	"moenito/agent/internal/transport"
 )
 
-var version = "0.1.0"
+var version = "dev"
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))

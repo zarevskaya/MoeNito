@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -104,6 +105,14 @@ func (s *AlertService) DeleteRule(ctx context.Context, id string) error {
 		return err
 	}
 	s.invalidateRules()
+	s.mu.Lock()
+	prefix := id + ":"
+	for k := range s.breachSince {
+		if strings.HasPrefix(k, prefix) {
+			delete(s.breachSince, k)
+		}
+	}
+	s.mu.Unlock()
 	return nil
 }
 
@@ -150,7 +159,7 @@ func (s *AlertService) EvaluateMetrics(ctx context.Context, ag domain.Agent, sys
 
 // CheckOfflineRules évalue les règles de type "offline" périodiquement.
 func (s *AlertService) CheckOfflineRules(ctx context.Context) {
-	rules, err := s.repo.ListRules(ctx)
+	rules, err := s.ListRules(ctx)
 	if err != nil {
 		return
 	}

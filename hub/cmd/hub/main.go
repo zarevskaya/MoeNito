@@ -20,7 +20,7 @@ import (
 	"moenito/hub/internal/service/notifiers"
 )
 
-var version = "0.1.0"
+var version = "dev"
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -78,7 +78,7 @@ func main() {
 		Cfg:       cfg,
 		AuthSvc:   authSvc,
 		AuthH:     handler.NewAuthHandler(authSvc, cfg, version),
-		AgentH:    handler.NewAgentHandler(agentSvc, metricsRepo, cfg, version),
+		AgentH:    handler.NewAgentHandler(agentSvc, cfg, version),
 		AlertH:    handler.NewAlertHandler(alertSvc),
 		OSUpdateH: handler.NewOSUpdateHandler(osUpdateSvc),
 		SettingsH: handler.NewSettingsHandler(settingsRepo, alertRepo, sqlDB, state, cfg, notifCipher, chanDispatcher),

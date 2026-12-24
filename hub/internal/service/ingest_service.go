@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/subtle"
 	"time"
 
 	"moenito/hub/internal/domain"
@@ -26,8 +27,9 @@ func (s *IngestService) AuthenticateAgent(ctx context.Context, hello *protocol.H
 	if err := protocol.ValidateHello(hello); err != nil {
 		return nil, err
 	}
-	ag, err := s.agents.GetByTokenHash(ctx, HashToken(hello.Token))
-	if err != nil || ag == nil {
+	expectedHash := HashToken(hello.Token)
+	ag, err := s.agents.GetByTokenHash(ctx, expectedHash)
+	if err != nil || ag == nil || subtle.ConstantTimeCompare([]byte(ag.TokenHash), []byte(expectedHash)) != 1 {
 		return nil, err
 	}
 	now := time.Now().Unix()

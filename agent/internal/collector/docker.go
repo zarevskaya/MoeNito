@@ -185,6 +185,17 @@ func (d *DockerCollector) Collect(ctx context.Context) ([]model.ContainerStat, e
 		}(i, c.ID, shortID)
 	}
 	wg.Wait()
+	activeIDs := make(map[string]struct{}, len(out))
+	for _, c := range out {
+		activeIDs[c.ID] = struct{}{}
+	}
+	d.mu.Lock()
+	for id := range d.lastNet {
+		if _, ok := activeIDs[id]; !ok {
+			delete(d.lastNet, id)
+		}
+	}
+	d.mu.Unlock()
 	return out, nil
 }
 

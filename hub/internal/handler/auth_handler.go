@@ -107,6 +107,11 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r, h.cfg.TrustProxy)
+	if !h.limiter.allow(ip) {
+		writeErr(w, http.StatusTooManyRequests, "Trop de tentatives, réessayez dans 15 minutes")
+		return
+	}
 	var body struct {
 		CurrentPassword string `json:"current_password"`
 		NewPassword     string `json:"new_password"`
@@ -124,12 +129,14 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, service.ErrWeakPassword):
 			writeErr(w, http.StatusBadRequest, "Le nouveau mot de passe doit contenir au moins 10 caractères")
 		case errors.Is(err, service.ErrInvalidCredentials):
+			h.limiter.fail(ip)
 			writeErr(w, http.StatusUnauthorized, "Mot de passe actuel incorrect")
 		default:
 			writeErr(w, http.StatusInternalServerError, "Modification impossible")
 		}
 		return
 	}
+	h.limiter.reset(ip)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -147,6 +154,11 @@ func (h *AuthHandler) TOTPSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandler) TOTPEnable(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r, h.cfg.TrustProxy)
+	if !h.limiter.allow(ip) {
+		writeErr(w, http.StatusTooManyRequests, "Trop de tentatives, réessayez dans 15 minutes")
+		return
+	}
 	var body struct {
 		Code string `json:"code"`
 	}
@@ -155,13 +167,20 @@ func (h *AuthHandler) TOTPEnable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.auth.ConfirmTOTPEnable(r.Context(), body.Code); err != nil {
+		h.limiter.fail(ip)
 		writeErr(w, http.StatusBadRequest, "Code 2FA invalide")
 		return
 	}
+	h.limiter.reset(ip)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (h *AuthHandler) TOTPDisable(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r, h.cfg.TrustProxy)
+	if !h.limiter.allow(ip) {
+		writeErr(w, http.StatusTooManyRequests, "Trop de tentatives, réessayez dans 15 minutes")
+		return
+	}
 	var body struct {
 		Password string `json:"password"`
 	}
@@ -170,9 +189,11 @@ func (h *AuthHandler) TOTPDisable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.auth.DisableTOTP(r.Context(), body.Password); err != nil {
+		h.limiter.fail(ip)
 		writeErr(w, http.StatusUnauthorized, "Mot de passe incorrect")
 		return
 	}
+	h.limiter.reset(ip)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

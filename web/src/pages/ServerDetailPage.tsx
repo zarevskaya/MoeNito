@@ -60,6 +60,7 @@ export function ServerDetailPage({
   const [points, setPoints] = useState<MetricPoint[]>([]);
   const [containers, setContainers] = useState<ContainerStat[]>([]);
   const [jobs, setJobs] = useState<OSUpdateJob[]>([]);
+  const [loadError, setLoadError] = useState('');
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [portFilter, setPortFilter] = useState<'all' | 'risk' | 'exposed'>('all');
@@ -81,8 +82,10 @@ export function ServerDetailPage({
         setPoints(mRes.points || []);
         setContainers(cRes.containers || []);
         setJobs(jRes.jobs || []);
-      } catch {
-        // ignore transient error
+        setLoadError('');
+      } catch (err) {
+        if (!active) return;
+        setLoadError(err instanceof Error ? err.message : 'Erreur de chargement des métriques');
       }
     };
     load();
@@ -133,6 +136,12 @@ export function ServerDetailPage({
           ))}
         </div>
       </div>
+
+      {loadError && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-600 dark:text-amber-300">
+          Impossible de rafraîchir les métriques : {loadError}
+        </div>
+      )}
 
       <MetricCharts points={points} range={range} />
 

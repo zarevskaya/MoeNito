@@ -130,6 +130,8 @@ export function SettingsPage({
   const [savingSec, setSavingSec] = useState(false);
   const [secSavedMsg, setSecSavedMsg] = useState('');
   const [uiSavedMsg, setUISavedMsg] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupErr, setBackupErr] = useState('');
   const [instanceNameDraft, setInstanceNameDraft] = useState(uiPrefs.instance_name);
 
   useEffect(() => {
@@ -1251,13 +1253,27 @@ export function SettingsPage({
                   Exporter la config (.json)
                 </Button>
               </a>
-              <a href="/api/v1/settings/backup" download>
-                <Button variant="primary" size="sm">
-                  <Database className="h-3.5 w-3.5" />
-                  Sauvegarder la base (.db)
-                </Button>
-              </a>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={backupBusy}
+                onClick={async () => {
+                  setBackupErr('');
+                  setBackupBusy(true);
+                  try {
+                    await api.downloadBackup();
+                  } catch (err) {
+                    setBackupErr(err instanceof Error ? err.message : 'Sauvegarde impossible');
+                  } finally {
+                    setBackupBusy(false);
+                  }
+                }}
+              >
+                <Database className="h-3.5 w-3.5" />
+                {backupBusy ? 'Préparation…' : 'Sauvegarder la base (.db)'}
+              </Button>
             </div>
+            {backupErr && <p className="text-xs text-red-500">{backupErr}</p>}
           </Card>
 
           <Card className="p-5 space-y-3">

@@ -118,7 +118,7 @@ export function App() {
       const st = await api.authStatus();
       setAuth(st);
     } catch {
-      setAuth({ needs_setup: false, authenticated: false, version: '0.1.0' });
+      setAuth({ needs_setup: false, authenticated: false, version: 'dev' });
     }
   }, []);
 
@@ -419,7 +419,7 @@ export function App() {
         setSelectedAgentId(null);
         loadAuth();
       }}
-      version={auth.version || '0.1.0'}
+      version={auth.version || 'dev'}
       instanceName={uiPrefs.instance_name}
       firingCount={firingCount}
       updatesCount={updatesCount}

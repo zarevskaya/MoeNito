@@ -116,16 +116,17 @@ SOCK_PATH = "/run/moenito/updater.sock"
 RUN_LOCK = threading.Lock()
 
 COMMANDS = {
-    "check": ["apt-get", "update"],
+    "check": ["apt-get", "-o", "DPkg::Lock::Timeout=60", "update"],
     "upgrade": [
         "apt-get",
+        "-o", "DPkg::Lock::Timeout=60",
         "-o", "Dpkg::Options::=--force-confdef",
         "-o", "Dpkg::Options::=--force-confold",
         "upgrade",
         "--with-new-pkgs",
         "-y",
     ],
-    "autoremove": ["apt-get", "autoremove", "-y"],
+    "autoremove": ["apt-get", "-o", "DPkg::Lock::Timeout=60", "autoremove", "-y"],
     "reboot": ["systemctl", "reboot"],
 }
 
@@ -308,14 +309,14 @@ def handle_fail2ban_configure(conn, params, env):
 
     if not shutil.which("fail2ban-server"):
         send_msg(conn, {"type": "log", "line": "==> Installation de fail2ban (et python3-systemd)..."})
-        rc = stream_cmd(conn, ["apt-get", "update"], env)
+        rc = stream_cmd(conn, ["apt-get", "-o", "DPkg::Lock::Timeout=60", "update"], env)
         if rc != 0:
             send_msg(conn, {"type": "done", "ok": False, "error": f"apt-get update a échoué (code {rc})"})
             return
-        rc = stream_cmd(conn, ["apt-get", "install", "-y", "fail2ban", "python3-systemd"], env)
+        rc = stream_cmd(conn, ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "fail2ban", "python3-systemd"], env)
         if rc != 0:
             send_msg(conn, {"type": "log", "line": "Nouvelle tentative sans python3-systemd..."})
-            rc = stream_cmd(conn, ["apt-get", "install", "-y", "fail2ban"], env)
+            rc = stream_cmd(conn, ["apt-get", "-o", "DPkg::Lock::Timeout=60", "install", "-y", "fail2ban"], env)
             if rc != 0:
                 send_msg(conn, {"type": "done", "ok": False, "error": f"installation fail2ban échouée (code {rc})"})
                 return

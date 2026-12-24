@@ -3,24 +3,21 @@ package handler
 import (
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"moenito/hub/internal/config"
-	"moenito/hub/internal/repository"
 	"moenito/hub/internal/service"
 )
 
 type AgentHandler struct {
 	agents  *service.AgentService
-	metrics *repository.MetricsRepo
 	cfg     *config.Config
 	version string
 }
 
-func NewAgentHandler(agents *service.AgentService, metrics *repository.MetricsRepo, cfg *config.Config, version string) *AgentHandler {
-	return &AgentHandler{agents: agents, metrics: metrics, cfg: cfg, version: version}
+func NewAgentHandler(agents *service.AgentService, cfg *config.Config, version string) *AgentHandler {
+	return &AgentHandler{agents: agents, cfg: cfg, version: version}
 }
 
 func (h *AgentHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -94,7 +91,7 @@ func (h *AgentHandler) Metrics(w http.ResponseWriter, r *http.Request) {
 	if rng == "" {
 		rng = "1h"
 	}
-	pts, err := h.metrics.QuerySeries(r.Context(), id, rng, time.Now().Unix())
+	pts, err := h.agents.QueryMetrics(r.Context(), id, rng)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "Impossible de lire les métriques")
 		return
@@ -104,7 +101,7 @@ func (h *AgentHandler) Metrics(w http.ResponseWriter, r *http.Request) {
 
 func (h *AgentHandler) Containers(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	list, err := h.metrics.ListContainers(r.Context(), id)
+	list, err := h.agents.ListContainers(r.Context(), id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "Impossible de lire les conteneurs")
 		return

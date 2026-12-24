@@ -73,7 +73,8 @@ func csrfCheck(cfg *config.Config) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+			secFetch := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))
+			if strings.EqualFold(secFetch, "cross-site") {
 				writeErr(w, http.StatusForbidden, "Requête cross-site refusée")
 				return
 			}
@@ -95,8 +96,15 @@ func csrfCheck(cfg *config.Config) func(http.Handler) http.Handler {
 					writeErr(w, http.StatusForbidden, "Origine refusée")
 					return
 				}
+				next.ServeHTTP(w, r)
+				return
 			}
-			next.ServeHTTP(w, r)
+			if strings.EqualFold(secFetch, "same-origin") || strings.EqualFold(r.Header.Get("X-Requested-With"), "MoeNito") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			writeErr(w, http.StatusForbidden, "En-tête d'origine CSRF manquant")
+			return
 		})
 	}
 }

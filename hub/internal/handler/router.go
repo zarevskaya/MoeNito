@@ -85,7 +85,7 @@ func NewRouter(d RouterDeps) http.Handler {
 			priv.Get("/settings", d.SettingsH.Get)
 			priv.Put("/settings", d.SettingsH.Update)
 			priv.Get("/settings/export", d.SettingsH.ExportConfig)
-			priv.Get("/settings/backup", d.SettingsH.BackupDB)
+			priv.Post("/settings/backup", d.SettingsH.BackupDB)
 			priv.Post("/auth/password", d.AuthH.ChangePassword)
 			priv.Get("/auth/totp/status", d.AuthH.TOTPStatus)
 			priv.Post("/auth/totp/setup", d.AuthH.TOTPSetup)

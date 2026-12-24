@@ -12,6 +12,7 @@ import (
 	"moenito/hub/internal/domain"
 	"moenito/hub/internal/hubstate"
 	"moenito/hub/internal/repository"
+	"moenito/shared/model"
 )
 
 type AgentService struct {
@@ -118,13 +119,21 @@ func (s *AgentService) Delete(ctx context.Context, id string) error {
 	return s.agents.Delete(ctx, id)
 }
 
+func (s *AgentService) QueryMetrics(ctx context.Context, agentID, rangeKey string) ([]domain.MetricPoint, error) {
+	return s.metrics.QuerySeries(ctx, agentID, rangeKey, time.Now().Unix())
+}
+
+func (s *AgentService) ListContainers(ctx context.Context, agentID string) ([]model.ContainerStat, error) {
+	return s.metrics.ListContainers(ctx, agentID)
+}
+
 func BuildAgentCompose(name, hubWSURL, token, version string) string {
 	if strings.TrimSpace(hubWSURL) == "" {
 		hubWSURL = "wss://votre-hub.exemple.fr/ws/agent"
 	}
 	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
 	if version == "" {
-		version = "0.8.1"
+		version = "0.8.2"
 	}
 	return fmt.Sprintf(`name: moenito-agent
 
