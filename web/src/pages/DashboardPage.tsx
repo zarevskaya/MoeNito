@@ -545,7 +545,7 @@ export function DashboardPage({
                     onClick={() => setStatusFilter(opt.k)}
                     className={`px-2.5 py-1 rounded-md font-medium transition ${
                       statusFilter === opt.k
-                        ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+                        ? 'bg-violet-500/15 text-violet-600 dark:text-violet-300'
                         : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
                     }`}
                   >
@@ -598,7 +598,7 @@ export function DashboardPage({
                   title="Vue tableau (style Beszel)"
                   className={`p-1.5 rounded-md transition ${
                     viewMode === 'table'
-                      ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+                      ? 'bg-violet-500/15 text-violet-600 dark:text-violet-300'
                       : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
                   }`}
                 >
@@ -610,7 +610,7 @@ export function DashboardPage({
                   title="Vue cartes"
                   className={`p-1.5 rounded-md transition ${
                     viewMode === 'grid'
-                      ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+                      ? 'bg-violet-500/15 text-violet-600 dark:text-violet-300'
                       : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
                   }`}
                 >
