@@ -4,7 +4,7 @@ export function Card({ className = '', children, onClick }: { className?: string
   return (
     <div
       onClick={onClick}
-      className={`rounded-xl border border-zinc-200/80 bg-white/80 dark:border-zinc-800/90 dark:bg-zinc-900/70 backdrop-blur-sm ${onClick ? 'cursor-pointer transition hover:border-violet-500/40' : ''} ${className}`}
+      className={`rounded-xl border border-zinc-200/80 bg-white/95 dark:border-zinc-800/90 dark:bg-zinc-900/95 ${onClick ? 'cursor-pointer transition hover:border-violet-500/40' : ''} ${className}`}
     >
       {children}
     </div>

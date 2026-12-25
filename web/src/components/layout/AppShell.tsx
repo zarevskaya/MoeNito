@@ -38,7 +38,7 @@ export function AppShell({
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
       {/* Sidebar Desktop */}
-      <aside className="hidden md:flex md:w-60 md:flex-col md:fixed md:inset-y-0 border-r border-zinc-200/80 dark:border-zinc-800/80 bg-white/80 dark:bg-zinc-950/90 backdrop-blur-md">
+      <aside className="hidden md:flex md:w-60 md:flex-col md:fixed md:inset-y-0 border-r border-zinc-200/80 dark:border-zinc-800/80 bg-white/95 dark:bg-zinc-950/95">
         <div className="flex items-center gap-2.5 px-5 py-5">
           <img src="/icon.svg" alt="MoeNito" className="h-8 w-8 rounded-lg" />
           <div className="min-w-0">
@@ -104,7 +104,7 @@ export function AppShell({
       </aside>
 
       {/* Topbar Mobile */}
-      <header className="md:hidden sticky top-0 z-20 flex items-center justify-between px-4 py-3 border-b border-zinc-200/80 dark:border-zinc-800/80 bg-white/85 dark:bg-zinc-950/90 backdrop-blur-md">
+      <header className="md:hidden sticky top-0 z-20 flex items-center justify-between px-4 py-3 border-b border-zinc-200/80 dark:border-zinc-800/80 bg-white/95 dark:bg-zinc-950/95">
         <div className="flex items-center gap-2 min-w-0">
           <img src="/icon.svg" alt={brand} className="h-7 w-7 rounded-lg shrink-0" />
           <span className="font-bold tracking-tight truncate">{brand}</span>
@@ -127,7 +127,7 @@ export function AppShell({
       </main>
 
       {/* Bottom Bar Mobile */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-20 border-t border-zinc-200/80 dark:border-zinc-800/80 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md grid grid-cols-5 px-1 py-1.5">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-20 border-t border-zinc-200/80 dark:border-zinc-800/80 bg-white/95 dark:bg-zinc-950/95 grid grid-cols-5 px-1 py-1.5">
         {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
           const on = active === key;
           return (

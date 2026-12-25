@@ -44,6 +44,19 @@ export function useLiveStream(
     let consecutiveErrors = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
+    let pendingMetrics = new Map<string, LiveMetricsEvent>();
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    const flushMetrics = () => {
+      flushTimer = null;
+      if (closed || document.hidden || pendingMetrics.size === 0) return;
+      const batch = Array.from(pendingMetrics.values());
+      pendingMetrics = new Map();
+      requestAnimationFrame(() => {
+        if (closed) return;
+        for (const ev of batch) onMetrics(ev);
+      });
+    };
+
     const connect = () => {
       if (closed) return;
       es = new EventSource('/api/v1/stream', { withCredentials: true });
@@ -56,7 +69,11 @@ export function useLiveStream(
       };
       es.addEventListener('metrics', (e: MessageEvent) => {
         try {
-          onMetrics(JSON.parse(e.data));
+          const parsed = JSON.parse(e.data) as LiveMetricsEvent;
+          pendingMetrics.set(parsed.agent_id, parsed);
+          if (!flushTimer) {
+            flushTimer = setTimeout(flushMetrics, 1500);
+          }
         } catch {
           // ignore
         }
@@ -114,6 +131,7 @@ export function useLiveStream(
     return () => {
       closed = true;
       if (timer) clearTimeout(timer);
+      if (flushTimer) clearTimeout(flushTimer);
       es?.close();
     };
   }, [enabled, onMetrics, onStatus, onOSJobLog, onOSJobResult, onReconnect]);
