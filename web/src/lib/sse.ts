@@ -32,7 +32,7 @@ export function useLiveStream(
   enabled: boolean,
   onMetrics: (ev: LiveMetricsEvent) => void,
   onStatus?: (ev: { agent_id: string; status: 'online' | 'offline'; ts: number }) => void,
-  onOSJobLog?: (ev: OSJobLogEvent) => void,
+  onOSJobLog?: (events: OSJobLogEvent[]) => void,
   onOSJobResult?: (ev: OSJobResultEvent) => void,
   onReconnect?: () => void,
 ) {
@@ -55,6 +55,19 @@ export function useLiveStream(
         if (closed) return;
         for (const ev of batch) onMetrics(ev);
       });
+    };
+
+    let pendingLogs: OSJobLogEvent[] = [];
+    let logFlushTimer: ReturnType<typeof setTimeout> | null = null;
+    const flushLogs = () => {
+      if (logFlushTimer) {
+        clearTimeout(logFlushTimer);
+        logFlushTimer = null;
+      }
+      if (closed || pendingLogs.length === 0) return;
+      const batch = pendingLogs;
+      pendingLogs = [];
+      onOSJobLog?.(batch);
     };
 
     const connect = () => {
@@ -87,13 +100,17 @@ export function useLiveStream(
       });
       es.addEventListener('os_job_log', (e: MessageEvent) => {
         try {
-          onOSJobLog?.(JSON.parse(e.data));
+          pendingLogs.push(JSON.parse(e.data) as OSJobLogEvent);
+          if (!logFlushTimer) {
+            logFlushTimer = setTimeout(flushLogs, 50);
+          }
         } catch {
           // ignore
         }
       });
       es.addEventListener('os_job_result', (e: MessageEvent) => {
         try {
+          flushLogs();
           onOSJobResult?.(JSON.parse(e.data));
         } catch {
           // ignore
@@ -132,6 +149,7 @@ export function useLiveStream(
       closed = true;
       if (timer) clearTimeout(timer);
       if (flushTimer) clearTimeout(flushTimer);
+      if (logFlushTimer) clearTimeout(logFlushTimer);
       es?.close();
     };
   }, [enabled, onMetrics, onStatus, onOSJobLog, onOSJobResult, onReconnect]);

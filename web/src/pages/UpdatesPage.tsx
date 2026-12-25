@@ -434,7 +434,7 @@ export function UpdatesPage({
                     {j.logs && (
                       <details className="pt-1">
                         <summary className="cursor-pointer text-zinc-500 hover:text-zinc-300">Voir le journal</summary>
-                        <pre className="mt-2 max-h-48 overflow-y-auto rounded-lg bg-zinc-950 p-2.5 font-mono text-[11px] text-zinc-300 whitespace-pre-wrap">
+                        <pre className="mt-2 max-h-48 overflow-y-auto overflow-x-hidden rounded-lg bg-zinc-950 p-2.5 font-mono text-[11px] text-zinc-300 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                           {j.logs}
                         </pre>
                       </details>

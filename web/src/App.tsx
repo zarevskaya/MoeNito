@@ -229,11 +229,32 @@ export function App() {
     );
   }, []);
 
-  const onOSJobLog = useCallback((ev: OSJobLogEvent) => {
+  const onOSJobLog = useCallback((events: OSJobLogEvent[]) => {
+    if (events.length === 0) return;
+    const MAX_LOG_LINES = 5000;
     setJobsByAgent((prev) => {
-      const cur = prev[ev.agent_id];
-      if (!cur || cur.jobId !== ev.job_id) return prev;
-      return { ...prev, [ev.agent_id]: { ...cur, lines: [...cur.lines, ev.line] } };
+      const grouped = new Map<string, string[]>();
+      for (const ev of events) {
+        const cur = prev[ev.agent_id];
+        if (!cur || cur.jobId !== ev.job_id) continue;
+        let arr = grouped.get(ev.agent_id);
+        if (!arr) {
+          arr = [];
+          grouped.set(ev.agent_id, arr);
+        }
+        arr.push(ev.line);
+      }
+      if (grouped.size === 0) return prev;
+      const next = { ...prev };
+      for (const [agentId, added] of grouped) {
+        const cur = next[agentId];
+        const combined = cur.lines.concat(added);
+        next[agentId] = {
+          ...cur,
+          lines: combined.length > MAX_LOG_LINES ? combined.slice(-MAX_LOG_LINES) : combined,
+        };
+      }
+      return next;
     });
   }, []);
 

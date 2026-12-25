@@ -1,7 +1,20 @@
-import { useEffect, useRef } from 'react';
-import { AlertTriangle, CheckCircle2, Power, RefreshCw, X } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ArrowDown, CheckCircle2, Power, RefreshCw, X } from 'lucide-react';
 import type { Agent, OSUpdatesInfo } from '../lib/api';
 import { Button, Card } from './ui/Primitives';
+
+// eslint-disable-next-line no-control-regex
+const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+
+function sanitizeLogLine(line: string): string {
+  const cleaned = line.replace(ANSI_ESCAPE_RE, '');
+  if (!cleaned.includes('\r')) return cleaned;
+  const parts = cleaned.split('\r');
+  for (let i = parts.length - 1; i >= 0; i--) {
+    if (parts[i].length > 0) return parts[i];
+  }
+  return '';
+}
 
 export interface ActiveOSJobState {
   jobId: string;
@@ -24,16 +37,49 @@ export function OSJobModal({
   onClose: () => void;
   onRequestReboot: (agentId: string) => void;
 }) {
-  const logEndRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
 
+  const logText = useMemo(
+    () => job.lines.map(sanitizeLogLine).join('\n'),
+    [job.lines],
+  );
+
+  // Réinitialise le suivi automatique quand on change de job
   useEffect(() => {
-    logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [job.lines.length]);
+    stickToBottomRef.current = true;
+    setShowScrollBottom(false);
+  }, [job.jobId]);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atBottom = distanceFromBottom <= 32;
+    stickToBottomRef.current = atBottom;
+    setShowScrollBottom(!atBottom);
+  }, []);
+
+  const scrollToBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current = true;
+    setShowScrollBottom(false);
+    el.scrollTop = el.scrollHeight;
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!stickToBottomRef.current) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [logText]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <Card className="w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+      <Card className="w-full max-w-2xl h-[min(85vh,640px)] max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+        <div className="shrink-0 flex items-center justify-between px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800">
           <div className="flex items-center gap-2.5 min-w-0">
             {job.status === 'running' ? (
               <RefreshCw className="h-4 w-4 text-violet-500 animate-spin shrink-0" />
@@ -64,21 +110,35 @@ export function OSJobModal({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto bg-zinc-950 text-zinc-200 font-mono text-[11.5px] leading-relaxed p-4 space-y-0.5 min-h-[220px]">
-          {job.lines.length === 0 ? (
-            <div className="text-zinc-500">Connexion à moenito-updater…</div>
-          ) : (
-            job.lines.map((line, i) => (
-              <div key={i} className="whitespace-pre-wrap break-words">
-                {line}
-              </div>
-            ))
+        <div className="relative flex-1 min-h-0 overflow-hidden bg-zinc-950">
+          <div
+            ref={scrollRef}
+            onScroll={handleScroll}
+            style={{ overflowAnchor: 'none' }}
+            className="h-full w-full overflow-y-auto overflow-x-hidden overscroll-contain p-4 text-zinc-200 font-mono text-[11.5px] leading-relaxed"
+          >
+            {job.lines.length === 0 ? (
+              <div className="text-zinc-500">Connexion à moenito-updater…</div>
+            ) : (
+              <pre className="m-0 font-mono whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                {logText}
+              </pre>
+            )}
+          </div>
+          {showScrollBottom && (
+            <button
+              type="button"
+              onClick={scrollToBottom}
+              className="absolute bottom-3 right-4 inline-flex items-center gap-1.5 rounded-full bg-zinc-800/95 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 px-3 py-1.5 text-[11px] font-sans font-medium shadow-lg transition"
+            >
+              <ArrowDown className="h-3.5 w-3.5" />
+              Suivre en direct
+            </button>
           )}
-          <div ref={logEndRef} />
         </div>
 
         {job.status === 'ok' && !job.osUpdates?.reboot_required && job.action !== 'os_reboot' && (
-          <div className="px-5 py-3 bg-emerald-500/10 border-t border-emerald-500/30 text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-2">
+          <div className="shrink-0 px-5 py-3 bg-emerald-500/10 border-t border-emerald-500/30 text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>
               {job.action === 'os_check'
@@ -95,13 +155,13 @@ export function OSJobModal({
         )}
 
         {job.status === 'error' && job.error && (
-          <div className="px-5 py-3 bg-red-500/10 border-t border-red-500/30 text-xs text-red-400">
+          <div className="shrink-0 px-5 py-3 bg-red-500/10 border-t border-red-500/30 text-xs text-red-400">
             Erreur : {job.error}
           </div>
         )}
 
         {job.status === 'ok' && job.osUpdates?.reboot_required && job.action !== 'os_reboot' && (
-          <div className="px-5 py-3.5 bg-amber-500/10 border-t border-amber-500/30 flex flex-wrap items-center justify-between gap-3">
+          <div className="shrink-0 px-5 py-3.5 bg-amber-500/10 border-t border-amber-500/30 flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs">
               <div className="font-semibold text-amber-600 dark:text-amber-300">
                 Un redémarrage est nécessaire pour activer le nouveau noyau / les bibliothèques
@@ -119,7 +179,10 @@ export function OSJobModal({
           </div>
         )}
 
-        <div className="px-5 py-3 border-t border-zinc-200 dark:border-zinc-800 flex justify-end">
+        <div className="shrink-0 px-5 py-3 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+          <span className="text-[11px] text-zinc-500 tabular-nums">
+            {job.lines.length > 0 ? `${job.lines.length} ligne${job.lines.length > 1 ? 's' : ''}` : ''}
+          </span>
           <Button variant="default" size="sm" onClick={onClose}>
             Fermer
           </Button>
