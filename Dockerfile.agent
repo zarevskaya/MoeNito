@@ -1,6 +1,6 @@
 # Stage 1: Build static Go Agent (CGO_ENABLED=0)
 FROM golang:1.24-alpine AS builder
-ARG VERSION=0.8.8
+ARG VERSION=0.8.9
 WORKDIR /src
 COPY go.work ./
 COPY shared/ ./shared/

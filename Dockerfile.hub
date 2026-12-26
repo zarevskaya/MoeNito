@@ -8,7 +8,7 @@ RUN npm run build
 
 # Stage 2: Build Go Hub with embedded frontend (pure Go SQLite, CGO_ENABLED=0)
 FROM golang:1.24-alpine AS go-builder
-ARG VERSION=0.8.8
+ARG VERSION=0.8.9
 WORKDIR /src
 COPY go.work ./
 COPY shared/ ./shared/
