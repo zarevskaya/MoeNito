@@ -98,9 +98,9 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
       </div>
 
       {error && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-400 flex items-center justify-between gap-2">
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-600 dark:text-red-400 flex items-center justify-between gap-2">
           <span>{error}</span>
-          <button type="button" onClick={() => setError('')} className="hover:text-red-300">
+          <button type="button" onClick={() => setError('')} className="hover:text-red-500 dark:hover:text-red-300">
             <X className="h-4 w-4" />
           </button>
         </div>

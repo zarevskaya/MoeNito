@@ -8,7 +8,7 @@ const NAV_ITEMS: { key: NavKey; label: string; icon: React.ComponentType<{ class
   { key: 'updates', label: 'Mises à jour', icon: ArrowUpCircle },
   { key: 'nodes', label: 'Nœuds', icon: Server },
   { key: 'alerts', label: 'Alertes', icon: Bell },
-  { key: 'settings', label: 'Réglages', icon: Settings },
+  { key: 'settings', label: 'Paramètres', icon: Settings },
 ];
 
 export function AppShell({

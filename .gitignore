@@ -18,6 +18,7 @@ data/
 web/node_modules/
 web/dist/
 web/.vite/
+tsconfig.tsbuildinfo
 
 # OS & Editors
 .DS_Store

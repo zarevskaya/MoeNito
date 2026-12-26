@@ -155,7 +155,7 @@ export function OSJobModal({
         )}
 
         {job.status === 'error' && job.error && (
-          <div className="shrink-0 px-5 py-3 bg-red-500/10 border-t border-red-500/30 text-xs text-red-400">
+          <div className="shrink-0 px-5 py-3 bg-red-500/10 border-t border-red-500/30 text-xs text-red-600 dark:text-red-400">
             Erreur : {job.error}
           </div>
         )}

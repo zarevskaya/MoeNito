@@ -2,9 +2,51 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/geist-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/geist-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/geist-mono-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/geist-mono-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 @layer base {
   html, body, #root {
     min-height: 100%;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  html:not(.dark) {
+    color-scheme: light;
   }
 }
 
@@ -13,6 +55,11 @@
 }
 
 /* --- Personnalisation de la couleur d'accent --- */
+html {
+  --accent-500: #8b5cf6;
+  --accent-600: #7c3aed;
+  --accent-rgb: 139 92 246;
+}
 html[data-accent="blue"] {
   --accent-500: #3b82f6;
   --accent-600: #2563eb;
@@ -36,11 +83,13 @@ html[data-accent="rose"] {
 html[data-accent="mono"] {
   --accent-500: #71717a;
   --accent-600: #3f3f46;
+  --accent-text: #52525b;
   --accent-rgb: 113 113 122;
 }
 html.dark[data-accent="mono"] {
-  --accent-500: #d4d4d8;
+  --accent-500: #71717a;
   --accent-600: #52525b;
+  --accent-text: #d4d4d8;
   --accent-rgb: 161 161 170;
 }
 
@@ -62,14 +111,20 @@ html[data-accent]:not([data-accent="violet"]) .bg-violet-500\/15 {
 html[data-accent]:not([data-accent="violet"]) .bg-violet-500\/20 {
   background-color: rgb(var(--accent-rgb) / 0.2) !important;
 }
+html[data-accent]:not([data-accent="violet"]) .hover\:bg-violet-500\/20:hover {
+  background-color: rgb(var(--accent-rgb) / 0.2) !important;
+}
 html[data-accent]:not([data-accent="violet"]) .text-violet-500,
 html[data-accent]:not([data-accent="violet"]) .text-violet-600,
 html[data-accent]:not([data-accent="violet"]) .dark\:text-violet-300,
 html[data-accent]:not([data-accent="violet"]) .dark\:text-violet-400 {
-  color: var(--accent-500) !important;
+  color: var(--accent-text, var(--accent-500)) !important;
 }
 html[data-accent]:not([data-accent="violet"]) .border-violet-500 {
   border-color: var(--accent-500) !important;
+}
+html[data-accent]:not([data-accent="violet"]) .border-violet-500\/25 {
+  border-color: rgb(var(--accent-rgb) / 0.25) !important;
 }
 html[data-accent]:not([data-accent="violet"]) .border-violet-500\/30 {
   border-color: rgb(var(--accent-rgb) / 0.3) !important;
@@ -77,8 +132,24 @@ html[data-accent]:not([data-accent="violet"]) .border-violet-500\/30 {
 html[data-accent]:not([data-accent="violet"]) .border-violet-500\/40 {
   border-color: rgb(var(--accent-rgb) / 0.4) !important;
 }
+html[data-accent]:not([data-accent="violet"]) .hover\:border-violet-500\/40:hover {
+  border-color: rgb(var(--accent-rgb) / 0.4) !important;
+}
 html[data-accent]:not([data-accent="violet"]) .border-violet-500\/50 {
   border-color: rgb(var(--accent-rgb) / 0.5) !important;
+}
+html[data-accent]:not([data-accent="violet"]) .from-violet-500 {
+  --tw-gradient-from: var(--accent-500) var(--tw-gradient-from-position) !important;
+}
+html[data-accent]:not([data-accent="violet"]) .focus\:border-violet-500:focus {
+  border-color: var(--accent-500) !important;
+}
+html[data-accent]:not([data-accent="violet"]) .focus\:ring-violet-500\/40:focus {
+  --tw-ring-color: rgb(var(--accent-rgb) / 0.4) !important;
+}
+html[data-accent]:not([data-accent="violet"]) .selection\:bg-violet-500\/30::selection,
+html[data-accent]:not([data-accent="violet"]) .selection\:bg-violet-500\/30 *::selection {
+  background-color: rgb(var(--accent-rgb) / 0.3) !important;
 }
 html[data-accent]:not([data-accent="violet"]) .accent-violet-600 {
   accent-color: var(--accent-600) !important;

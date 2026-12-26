@@ -762,7 +762,7 @@ export function SettingsPage({
             <div>
               <h2 className="text-sm font-semibold flex items-center gap-2">
                 <Bell className="h-4 w-4 text-violet-500" />
-                Canaux de notification (Gotify, ntfy, Webhook)
+                Canaux de notification (Gotify, ntfy, Discord, Telegram, Webhook)
               </h2>
               <p className="text-xs text-zinc-500 mt-0.5">
                 Les jetons sont chiffrés en AES-256-GCM en base. Cliquez directement sur les événements d’un canal pour les activer/désactiver.

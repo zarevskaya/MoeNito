@@ -89,9 +89,14 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
+    document.documentElement.setAttribute('data-mode', dark ? 'dark' : 'light');
     document.documentElement.dataset.accent = uiPrefs.ui_accent;
     document.documentElement.dataset.density = uiPrefs.ui_density;
     document.title = uiPrefs.instance_name.trim() || 'MoeNito';
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute('content', dark ? '#09090b' : '#fafafa');
+    }
     setFormatPrefs({ netUnit: uiPrefs.ui_net_unit, tempUnit: uiPrefs.ui_temp_unit });
     localStorage.setItem('moenito.ui', JSON.stringify(uiPrefs));
     localStorage.setItem('moenito.theme', dark ? 'dark' : 'light');
@@ -434,7 +439,7 @@ export function App() {
 
   if (!auth) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-zinc-950 text-zinc-400 text-sm">
+      <div className="min-h-screen flex items-center justify-center bg-zinc-50 dark:bg-zinc-950 text-zinc-500 dark:text-zinc-400 text-sm">
         Chargement de MoeNito…
       </div>
     );
@@ -542,7 +547,7 @@ export function App() {
             void loadSettings();
             void loadFiring();
           }}
-          version={auth.version || '0.8.1'}
+          version={auth.version || '0.8.8'}
         />
       )}
 
