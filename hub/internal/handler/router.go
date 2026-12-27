@@ -17,11 +17,12 @@ type RouterDeps struct {
 	Cfg      *config.Config
 	AuthSvc  *service.AuthService
 	AuthH    *AuthHandler
-	AgentH   *AgentHandler
+	AgentH    *AgentHandler
 	AlertH    *AlertHandler
 	OSUpdateH *OSUpdateHandler
+	LogsH     *LogsHandler
 	SettingsH *SettingsHandler
-	WSAgentH *WSAgentHandler
+	WSAgentH  *WSAgentHandler
 	WebFS    fs.FS
 }
 
@@ -30,11 +31,15 @@ func NewRouter(d RouterDeps) http.Handler {
 	r.Use(chimw.Recoverer)
 	r.Use(securityHeaders(d.Cfg))
 
-	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+	healthHandler := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	})
+		if r.Method != http.MethodHead {
+			_, _ = w.Write([]byte("ok"))
+		}
+	}
+	r.Get("/healthz", healthHandler)
+	r.Head("/healthz", healthHandler)
 
 	// Script d'installation autonome du micro-service systemd moenito-updater
 	if d.OSUpdateH != nil {
@@ -74,6 +79,10 @@ func NewRouter(d RouterDeps) http.Handler {
 				priv.Post("/agents/{id}/os/reboot", d.OSUpdateH.Reboot)
 				priv.Post("/agents/{id}/security/fail2ban", d.OSUpdateH.ConfigureFail2ban)
 				priv.Get("/agents/{id}/os/jobs", d.OSUpdateH.ListJobs)
+			}
+			if d.LogsH != nil {
+				priv.Get("/agents/{id}/logs/sources", d.LogsH.ListSources)
+				priv.Get("/agents/{id}/logs", d.LogsH.ReadLogs)
 			}
 
 			priv.Get("/alerts/rules", d.AlertH.ListRules)

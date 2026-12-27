@@ -19,6 +19,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { ServerDetailPage } from './pages/ServerDetailPage';
 import { UpdatesPage } from './pages/UpdatesPage';
 import { NodesPage } from './pages/NodesPage';
+import { LogsPage } from './pages/LogsPage';
 import { AlertsPage } from './pages/AlertsPage';
 import { SettingsPage } from './pages/SettingsPage';
 
@@ -26,6 +27,7 @@ export function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [nav, setNav] = useState<NavKey>('dashboard');
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [logsAgentId, setLogsAgentId] = useState<string | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [firingCount, setFiringCount] = useState(0);
   const [activeChannelsCount, setActiveChannelsCount] = useState(0);
@@ -494,6 +496,11 @@ export function App() {
             setSelectedAgentId(null);
             setNav('updates');
           }}
+          onOpenLogs={() => {
+            setLogsAgentId(selectedAgent.id);
+            setSelectedAgentId(null);
+            setNav('logs');
+          }}
           onConfigureFail2ban={configureFail2ban}
         />
       ) : nav === 'dashboard' ? (
@@ -534,6 +541,12 @@ export function App() {
           onChanged={loadAgents}
           onSelectAgent={(id) => setSelectedAgentId(id)}
         />
+      ) : nav === 'logs' ? (
+        <LogsPage
+          agents={agents}
+          initialAgentId={logsAgentId}
+          onSelectAgentForLogs={(id) => setLogsAgentId(id)}
+        />
       ) : nav === 'alerts' ? (
         <AlertsPage agents={agents} onRefresh={loadFiring} />
       ) : (
@@ -547,7 +560,7 @@ export function App() {
             void loadSettings();
             void loadFiring();
           }}
-          version={auth.version || '0.8.9'}
+          version={auth.version || '0.9.0'}
         />
       )}
 

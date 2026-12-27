@@ -84,6 +84,7 @@ func main() {
 	}
 	agentSvc := service.NewAgentService(agentRepo, metricsRepo, state)
 	osUpdateSvc := service.NewOSUpdateService(osJobRepo, agentRepo, state)
+	logsSvc := service.NewLogsService(agentRepo, state)
 	if err := osUpdateSvc.MarkOrphanJobsInterrupted(context.Background()); err != nil {
 		logger.Warn("failed to mark orphan os jobs interrupted at startup", "error", err)
 	}
@@ -106,8 +107,9 @@ func main() {
 		AgentH:    handler.NewAgentHandler(agentSvc, cfg, version),
 		AlertH:    handler.NewAlertHandler(alertSvc),
 		OSUpdateH: handler.NewOSUpdateHandler(osUpdateSvc),
+		LogsH:     handler.NewLogsHandler(logsSvc),
 		SettingsH: handler.NewSettingsHandler(settingsRepo, agentRepo, alertSvc, sqlDB, state, cfg, notifCipher, chanDispatcher),
-		WSAgentH:  handler.NewWSAgentHandler(ingestSvc, osUpdateSvc, state, cfg, logger),
+		WSAgentH:  handler.NewWSAgentHandler(ingestSvc, osUpdateSvc, logsSvc, state, cfg, logger),
 		WebFS:     webFS,
 	})
 

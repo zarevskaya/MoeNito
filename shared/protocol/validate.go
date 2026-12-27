@@ -21,7 +21,7 @@ func ValidateEnvelope(e *Envelope) error {
 		return fmt.Errorf("%w: %d", ErrUnsupportedVersion, e.Version)
 	}
 	switch e.Type {
-	case TypeHello, TypeHelloAck, TypeMetrics, TypeHeartbeat, TypeError, TypeCommand, TypeCommandLog, TypeCommandResult:
+	case TypeHello, TypeHelloAck, TypeMetrics, TypeHeartbeat, TypeError, TypeCommand, TypeCommandLog, TypeCommandResult, TypeLogsRequest, TypeLogsResponse:
 	default:
 		return fmt.Errorf("%w: %q", ErrInvalidType, e.Type)
 	}

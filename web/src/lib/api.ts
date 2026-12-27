@@ -62,6 +62,44 @@ export interface OSUpdateJob {
   finished_at?: number;
 }
 
+export type LogCategory = 'overview' | 'system' | 'security' | 'packages' | 'services';
+export type LogLevel = 'crit' | 'err' | 'warn' | 'info' | 'debug';
+
+export interface LogSource {
+  id: string;
+  name: string;
+  category: LogCategory;
+  kind: 'file' | 'journal' | 'aggregate';
+  path?: string;
+  description?: string;
+  size_bytes?: number;
+  modified_at?: number;
+}
+
+export interface LogEntry {
+  ts?: string;
+  level: LogLevel;
+  service?: string;
+  source?: string;
+  message: string;
+  raw?: string;
+}
+
+export interface LogSourcesResponse {
+  journal_enabled: boolean;
+  sources: LogSource[];
+  collected_at: number;
+}
+
+export interface LogReadResponse {
+  source_id: string;
+  journal_enabled: boolean;
+  entries: LogEntry[];
+  total_matched: number;
+  truncated: boolean;
+  collected_at: number;
+}
+
 export interface Fail2banInfo {
   installed: boolean;
   active: boolean;
@@ -341,6 +379,18 @@ export const api = {
   configureFail2ban: (id: string, params: Fail2banConfigParams) =>
     req<{ job: OSUpdateJob }>('POST', `/api/v1/agents/${encodeURIComponent(id)}/security/fail2ban`, params),
   listOSJobs: (id: string) => req<{ jobs: OSUpdateJob[] }>('GET', `/api/v1/agents/${encodeURIComponent(id)}/os/jobs`),
+  listLogSources: (id: string) => req<LogSourcesResponse>('GET', `/api/v1/agents/${encodeURIComponent(id)}/logs/sources`),
+  readLogs: (
+    id: string,
+    opts: { source: string; lines?: number; level?: string; q?: string },
+  ) => {
+    const params = new URLSearchParams();
+    params.set('source', opts.source);
+    if (opts.lines) params.set('lines', String(opts.lines));
+    if (opts.level) params.set('level', opts.level);
+    if (opts.q) params.set('q', opts.q);
+    return req<LogReadResponse>('GET', `/api/v1/agents/${encodeURIComponent(id)}/logs?${params.toString()}`);
+  },
 
   listRules: () => req<{ rules: AlertRule[] }>('GET', '/api/v1/alerts/rules'),
   createRule: (payload: Omit<AlertRule, 'id' | 'enabled' | 'created_at'>) => req<AlertRule>('POST', '/api/v1/alerts/rules', payload),

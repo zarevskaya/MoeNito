@@ -14,6 +14,7 @@ import {
   HardDrive,
   History,
   Lock,
+  ScrollText,
   ServerCog,
   Settings2,
   Shield,
@@ -48,12 +49,14 @@ export function ServerDetailPage({
   securityConfig,
   onBack,
   onOpenUpdates,
+  onOpenLogs,
   onConfigureFail2ban,
 }: {
   agent: Agent;
   securityConfig: SecurityModulesConfig;
   onBack: () => void;
   onOpenUpdates?: () => void;
+  onOpenLogs?: () => void;
   onConfigureFail2ban?: (agent: Agent, params: Fail2banConfigParams) => Promise<{ ok: boolean; error?: string }>;
 }) {
   const [range, setRange] = useState('1h');
@@ -119,21 +122,29 @@ export function ServerDetailPage({
           </div>
         </div>
 
-        <div className="inline-flex rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-1">
-          {RANGES.map((r) => (
-            <button
-              key={r.key}
-              type="button"
-              onClick={() => setRange(r.key)}
-              className={`px-3 py-1 rounded-md text-xs font-medium transition ${
-                range === r.key
-                  ? 'bg-violet-600 text-white'
-                  : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
-              }`}
-            >
-              {r.label}
-            </button>
-          ))}
+        <div className="flex items-center gap-2">
+          {onOpenLogs && (
+            <Button variant="default" size="sm" onClick={onOpenLogs}>
+              <ScrollText className="h-4 w-4 text-violet-500" />
+              Logs
+            </Button>
+          )}
+          <div className="inline-flex rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-1">
+            {RANGES.map((r) => (
+              <button
+                key={r.key}
+                type="button"
+                onClick={() => setRange(r.key)}
+                className={`px-3 py-1 rounded-md text-xs font-medium transition ${
+                  range === r.key
+                    ? 'bg-violet-600 text-white'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                }`}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

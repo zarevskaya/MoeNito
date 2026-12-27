@@ -21,14 +21,15 @@ import (
 type WSAgentHandler struct {
 	ingest  *service.IngestService
 	osUpd   *service.OSUpdateService
+	logs    *service.LogsService
 	state   *hubstate.Registry
 	cfg     *config.Config
 	log     *slog.Logger
 	limiter *loginLimiter
 }
 
-func NewWSAgentHandler(ingest *service.IngestService, osUpd *service.OSUpdateService, state *hubstate.Registry, cfg *config.Config, log *slog.Logger) *WSAgentHandler {
-	return &WSAgentHandler{ingest: ingest, osUpd: osUpd, state: state, cfg: cfg, log: log, limiter: newLoginLimiter()}
+func NewWSAgentHandler(ingest *service.IngestService, osUpd *service.OSUpdateService, logs *service.LogsService, state *hubstate.Registry, cfg *config.Config, log *slog.Logger) *WSAgentHandler {
+	return &WSAgentHandler{ingest: ingest, osUpd: osUpd, logs: logs, state: state, cfg: cfg, log: log, limiter: newLoginLimiter()}
 }
 
 var wsUpgrader = websocket.Upgrader{
@@ -153,6 +154,13 @@ func (h *WSAgentHandler) Handle(w http.ResponseWriter, r *http.Request) {
 				var rp protocol.CommandResultPayload
 				if err := json.Unmarshal(msg.Payload, &rp); err == nil {
 					h.osUpd.HandleCommandResult(r.Context(), ag.ID, &rp)
+				}
+			}
+		case protocol.TypeLogsResponse:
+			if h.logs != nil {
+				var lr protocol.LogsResponsePayload
+				if err := json.Unmarshal(msg.Payload, &lr); err == nil {
+					h.logs.HandleResponse(ag.ID, &lr)
 				}
 			}
 		case protocol.TypeHeartbeat:

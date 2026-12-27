@@ -99,6 +99,7 @@ cat <<'PYEOF' > /usr/local/bin/moenito-updater
   - reboot  : systemctl reboot
 Aucune commande arbitraire ni shell=True.
 """
+import datetime
 import ipaddress
 import json
 import os
@@ -240,6 +241,96 @@ def collect_smart_status():
             "reallocated": realloc,
         })
     return disks
+
+JOURNAL_SCOPES = {
+    "system": [],
+    "kernel": ["-k"],
+    "auth": ["SYSLOG_FACILITY=4", "SYSLOG_FACILITY=10"],
+    "errors": ["-p", "0..4"],
+    "cron": ["SYSLOG_FACILITY=9"],
+    "packages": ["-u", "apt-daily.service", "-u", "apt-daily-upgrade.service", "-u", "unattended-upgrades.service"],
+}
+
+def _journal_level(prio):
+    try:
+        p = int(prio)
+    except (TypeError, ValueError):
+        return "info"
+    if p <= 2:
+        return "crit"
+    if p == 3:
+        return "err"
+    if p == 4:
+        return "warn"
+    if p >= 7:
+        return "debug"
+    return "info"
+
+def _journal_ts(raw_us):
+    try:
+        sec = int(raw_us) / 1_000_000.0
+        return datetime.datetime.fromtimestamp(sec).strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return ""
+
+def collect_journal_logs(params):
+    if not shutil.which("journalctl"):
+        return {"ok": False, "journal": False, "error": "journalctl introuvable"}
+    if not isinstance(params, dict):
+        params = {}
+    mode = str(params.get("mode") or "capabilities")
+    if mode == "capabilities":
+        return {"ok": True, "journal": True}
+
+    scope = str(params.get("scope") or "system")
+    if scope not in JOURNAL_SCOPES:
+        return {"ok": False, "journal": True, "error": f"scope journal non autorisé : {scope}"}
+
+    try:
+        lines = int(params.get("lines") or 300)
+    except (TypeError, ValueError):
+        lines = 300
+    lines = max(20, min(lines, 1000))
+
+    cmd = ["journalctl", "--no-pager", "-o", "json", "-n", str(lines)] + JOURNAL_SCOPES[scope]
+    proc = subprocess.run(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=10,
+    )
+    entries = []
+    for raw_line in (proc.stdout or "").splitlines():
+        if not raw_line.strip():
+            continue
+        try:
+            obj = json.loads(raw_line)
+        except Exception:
+            continue
+        msg = obj.get("MESSAGE", "")
+        if isinstance(msg, list):
+            try:
+                msg = bytes(msg).decode("utf-8", errors="replace")
+            except Exception:
+                msg = str(msg)
+        else:
+            msg = str(msg)
+        if len(msg) > 2048:
+            msg = msg[:2045] + "..."
+        svc = str(obj.get("SYSLOG_IDENTIFIER") or obj.get("_COMM") or obj.get("_SYSTEMD_UNIT") or "")
+        if svc.endswith(".service"):
+            svc = svc[:-8]
+        ts = _journal_ts(obj.get("__REALTIME_TIMESTAMP"))
+        lvl = _journal_level(obj.get("PRIORITY"))
+        entries.append({
+            "ts": ts,
+            "level": lvl,
+            "service": svc[:48],
+            "message": msg,
+        })
+    return {"ok": True, "journal": True, "entries": entries}
 
 def send_msg(conn, obj):
     try:
@@ -418,6 +509,15 @@ def handle_client(conn):
             send_msg(conn, {"type": "smart", "ok": True, "disks": collect_smart_status()})
         except Exception as exc:
             send_msg(conn, {"type": "smart", "ok": False, "error": str(exc)})
+        return
+
+    if action == "logs":
+        try:
+            res = collect_journal_logs(params)
+            res["type"] = "logs"
+            send_msg(conn, res)
+        except Exception as exc:
+            send_msg(conn, {"type": "logs", "ok": False, "error": str(exc)})
         return
 
     if action not in COMMANDS and action != "fail2ban_configure":

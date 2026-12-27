@@ -1,12 +1,13 @@
 import React from 'react';
-import { Activity, ArrowUpCircle, Bell, LogOut, Moon, Server, Settings, Sun } from 'lucide-react';
+import { Activity, ArrowUpCircle, Bell, LogOut, Moon, ScrollText, Server, Settings, Sun } from 'lucide-react';
 
-export type NavKey = 'dashboard' | 'updates' | 'nodes' | 'alerts' | 'settings';
+export type NavKey = 'dashboard' | 'updates' | 'nodes' | 'logs' | 'alerts' | 'settings';
 
 const NAV_ITEMS: { key: NavKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { key: 'dashboard', label: 'Tableau de bord', icon: Activity },
   { key: 'updates', label: 'Mises à jour', icon: ArrowUpCircle },
   { key: 'nodes', label: 'Nœuds', icon: Server },
+  { key: 'logs', label: 'Logs', icon: ScrollText },
   { key: 'alerts', label: 'Alertes', icon: Bell },
   { key: 'settings', label: 'Paramètres', icon: Settings },
 ];
@@ -127,7 +128,7 @@ export function AppShell({
       </main>
 
       {/* Bottom Bar Mobile */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-20 border-t border-zinc-200/80 dark:border-zinc-800/80 bg-white/95 dark:bg-zinc-950/95 grid grid-cols-5 px-1 py-1.5">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-20 border-t border-zinc-200/80 dark:border-zinc-800/80 bg-white/95 dark:bg-zinc-950/95 grid grid-cols-6 px-1 py-1.5">
         {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
           const on = active === key;
           return (

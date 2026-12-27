@@ -23,6 +23,8 @@ const (
 	TypeCommand       = "command"
 	TypeCommandLog    = "command_log"
 	TypeCommandResult = "command_result"
+	TypeLogsRequest   = "logs_request"
+	TypeLogsResponse  = "logs_response"
 )
 
 const (
@@ -108,6 +110,52 @@ type CommandResultPayload struct {
 	DurationMs int64           `json:"duration_ms"`
 	OSUpdates  json.RawMessage `json:"os_updates,omitempty"`
 	Security   json.RawMessage `json:"security,omitempty"`
+}
+
+// LogsRequestPayload demande à l'Agent la liste des sources ou les dernières lignes d'un log système.
+type LogsRequestPayload struct {
+	RequestID string `json:"request_id"`
+	Action    string `json:"action"` // list | read
+	SourceID  string `json:"source_id,omitempty"`
+	Lines     int    `json:"lines,omitempty"`
+	Level     string `json:"level,omitempty"` // "" | error | warn | info
+	Query     string `json:"query,omitempty"`
+}
+
+// LogSource décrit une source de logs système disponible sur un serveur.
+type LogSource struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Category    string `json:"category"` // overview | system | security | packages | services
+	Kind        string `json:"kind"`     // file | journal | aggregate
+	Path        string `json:"path,omitempty"`
+	Description string `json:"description,omitempty"`
+	SizeBytes   int64  `json:"size_bytes,omitempty"`
+	ModifiedAt  int64  `json:"modified_at,omitempty"`
+}
+
+// LogEntry représente une ligne de log structurée.
+type LogEntry struct {
+	Timestamp string `json:"ts,omitempty"`
+	Level     string `json:"level"` // crit | err | warn | info | debug
+	Service   string `json:"service,omitempty"`
+	Source    string `json:"source,omitempty"`
+	Message   string `json:"message"`
+	Raw       string `json:"raw,omitempty"`
+}
+
+// LogsResponsePayload renvoie les sources détectées ou les entrées de log demandées.
+type LogsResponsePayload struct {
+	RequestID      string      `json:"request_id"`
+	OK             bool        `json:"ok"`
+	Error          string      `json:"error,omitempty"`
+	JournalEnabled bool        `json:"journal_enabled,omitempty"`
+	Sources        []LogSource `json:"sources,omitempty"`
+	SourceID       string      `json:"source_id,omitempty"`
+	Entries        []LogEntry  `json:"entries,omitempty"`
+	TotalMatched   int         `json:"total_matched,omitempty"`
+	Truncated      bool        `json:"truncated,omitempty"`
+	CollectedAt    int64       `json:"collected_at,omitempty"`
 }
 
 // EncodeEnvelope sérialise une enveloppe versionnée v1.

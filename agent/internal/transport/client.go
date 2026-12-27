@@ -25,6 +25,7 @@ type Client struct {
 	osUpdates *collector.OSUpdatesCollector
 	security  *collector.SecurityCollector
 	updater   *collector.UpdaterClient
+	logs      *collector.LogsCollector
 	log       *slog.Logger
 }
 
@@ -37,6 +38,7 @@ func NewClient(
 	osUpdates *collector.OSUpdatesCollector,
 	security *collector.SecurityCollector,
 	updater *collector.UpdaterClient,
+	logs *collector.LogsCollector,
 	log *slog.Logger,
 ) *Client {
 	return &Client{
@@ -48,6 +50,7 @@ func NewClient(
 		osUpdates: osUpdates,
 		security:  security,
 		updater:   updater,
+		logs:      logs,
 		log:       log,
 	}
 }
@@ -112,6 +115,9 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 	updaterOK := c.updater != nil && c.updater.Available(ctx)
 	if updaterOK {
 		caps = append(caps, "os_upgrade")
+	}
+	if c.logs != nil {
+		caps = append(caps, "logs")
 	}
 
 	meta := c.sys.HostInfo(ctx, c.cfg.Hostname)
@@ -184,6 +190,11 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 				if err := json.Unmarshal(msg.Payload, &cmd); err == nil && cmd.JobID != "" {
 					go c.handleCommand(connCtx, cmd, writeRaw)
 				}
+			} else if msg.Type == protocol.TypeLogsRequest {
+				var req protocol.LogsRequestPayload
+				if err := json.Unmarshal(msg.Payload, &req); err == nil && req.RequestID != "" {
+					go c.handleLogsRequest(connCtx, req, writeRaw)
+				}
 			}
 		}
 	}()
@@ -209,6 +220,26 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 				return err
 			}
 		}
+	}
+}
+
+func (c *Client) handleLogsRequest(ctx context.Context, req protocol.LogsRequestPayload, writeRaw func([]byte) error) {
+	reqCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+
+	var resp protocol.LogsResponsePayload
+	if c.logs == nil {
+		resp = protocol.LogsResponsePayload{
+			RequestID: req.RequestID,
+			OK:        false,
+			Error:     "collecteur de logs désactivé sur cet agent",
+		}
+	} else {
+		resp = c.logs.HandleRequest(reqCtx, req)
+	}
+	raw, err := protocol.EncodeEnvelope(protocol.TypeLogsResponse, time.Now().Unix(), resp)
+	if err == nil {
+		_ = writeRaw(raw)
 	}
 }
 
