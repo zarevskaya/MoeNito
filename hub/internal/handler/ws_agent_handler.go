@@ -5,8 +5,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -102,28 +108,39 @@ func (h *WSAgentHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.state.RegisterSender(ag.ID, connID, sendRaw)
+	var disconnectErr error
+	idleTimeout := time.Duration(h.cfg.PushIntervalSec*4+30) * time.Second
 	defer func() {
-		// Ne marque hors ligne que si aucune reconnexion plus récente n'a remplacé cette socket
+		// Ne traite la déconnexion que si aucune reconnexion plus récente n'a remplacé cette socket
 		if !h.state.UnregisterSender(ag.ID, connID) {
 			return
 		}
-		cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		h.ingest.MarkOffline(cleanCtx, *ag)
+		reasonCode, reasonText, rawErr := classifyDisconnectError(disconnectErr, idleTimeout)
+		h.log.Info("agent disconnected", "agent_id", ag.ID, "name", ag.Name, "reason", reasonCode, "error", rawErr)
+		h.ingest.HandleDisconnect(*ag, reasonCode, reasonText, rawErr)
 		if h.osUpd != nil {
+			cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
 			h.osUpd.OnAgentDisconnected(cleanCtx, ag.ID)
 		}
 	}()
 
+	// Keepalive Ping/Pong : rafraîchit le deadline et maintient la socket ouverte derrière les reverse-proxies
+	conn.SetPingHandler(func(appData string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(idleTimeout))
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return conn.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(5*time.Second))
+	})
+
 	h.log.Info("agent connected", "agent_id", ag.ID, "name", ag.Name, "hostname", ag.Hostname)
 
 	// 2) Boucle de réception des métriques & heartbeats
-	idleTimeout := time.Duration(h.cfg.PushIntervalSec*4+30) * time.Second
 	for {
 		_ = conn.SetReadDeadline(time.Now().Add(idleTimeout))
 		_, msgBytes, err := conn.ReadMessage()
 		if err != nil {
-			h.log.Info("agent disconnected", "agent_id", ag.ID, "name", ag.Name)
+			disconnectErr = err
 			return
 		}
 		var msg protocol.Envelope
@@ -179,4 +196,25 @@ func (h *WSAgentHandler) sendErr(conn *websocket.Conn, code, message string) {
 	}
 	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	_ = conn.WriteMessage(websocket.TextMessage, raw)
+}
+
+func classifyDisconnectError(err error, idleTimeout time.Duration) (code, text, raw string) {
+	if err == nil {
+		return "clean_shutdown", "Fermeture normale de la connexion.", ""
+	}
+	raw = err.Error()
+	if websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
+		return "clean_shutdown", "Arrêt propre de l'agent (redémarrage du conteneur ou du serveur).", raw
+	}
+	var netErr net.Error
+	if errors.Is(err, os.ErrDeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+		return "idle_timeout", fmt.Sprintf("Timeout d'inactivité (aucune donnée reçue pendant %d s).", int(idleTimeout.Seconds())), raw
+	}
+	lower := strings.ToLower(raw)
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		websocket.IsCloseError(err, websocket.CloseAbnormalClosure, websocket.CloseNoStatusReceived) ||
+		strings.Contains(lower, "connection reset") || strings.Contains(lower, "broken pipe") || strings.Contains(lower, "eof") {
+		return "network_drop", "Coupure réseau ou fermeture par un reverse-proxy intermédiaire.", raw
+	}
+	return "unknown", "Connexion interrompue de manière inattendue.", raw
 }

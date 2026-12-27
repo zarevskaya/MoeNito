@@ -57,6 +57,7 @@ func main() {
 	metricsRepo := repository.NewMetricsRepo(sqlDB)
 	alertRepo := repository.NewAlertRepo(sqlDB)
 	osJobRepo := repository.NewOSJobRepo(sqlDB)
+	connEventRepo := repository.NewConnEventRepo(sqlDB)
 	settingsRepo := repository.NewSettingsRepo(sqlDB)
 
 	if err := agentRepo.MarkAllOffline(context.Background()); err != nil {
@@ -84,13 +85,15 @@ func main() {
 	}
 	agentSvc := service.NewAgentService(agentRepo, metricsRepo, state)
 	osUpdateSvc := service.NewOSUpdateService(osJobRepo, agentRepo, state)
-	logsSvc := service.NewLogsService(agentRepo, state)
+	logsSvc := service.NewLogsService(agentRepo, connEventRepo, state)
 	if err := osUpdateSvc.MarkOrphanJobsInterrupted(context.Background()); err != nil {
 		logger.Warn("failed to mark orphan os jobs interrupted at startup", "error", err)
 	}
 	alertSvc := service.NewAlertService(alertRepo, agentRepo, bus)
 	ingestSvc := service.NewIngestService(agentRepo, metricsRepo, alertSvc, state, bus)
+	ingestSvc.SetConnEvents(connEventRepo)
 	retentionSvc := service.NewRetentionService(metricsRepo, sessionRepo, osJobRepo, alertSvc, cfg.RetentionRaw, cfg.Retention5m, cfg.Retention1h, logger)
+	retentionSvc.SetConnEvents(connEventRepo)
 	if cfg.DataDir != "" {
 		retentionSvc.SetAutoBackup(sqlDB, filepath.Join(cfg.DataDir, "backups"), 7)
 	}
@@ -145,6 +148,7 @@ func main() {
 
 	<-ctx.Done()
 	logger.Info("shutting down moenito-hub")
+	ingestSvc.Close()
 	state.Close()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

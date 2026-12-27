@@ -19,6 +19,7 @@ import {
   ServerCog,
   Shield,
   Terminal,
+  Wifi,
   WrapText,
   X,
 } from 'lucide-react';
@@ -180,9 +181,9 @@ export function LogsPage({
     onSelectAgentForLogs?.(id);
   };
 
-  // Chargement des sources disponibles pour le serveur sélectionné
+  // Chargement des sources disponibles pour le serveur sélectionné (y compris historique Hub si hors ligne)
   const loadSources = useCallback(async () => {
-    if (!selectedAgent || selectedAgent.status !== 'online') {
+    if (!selectedAgent) {
       setSources([]);
       setSourcesError('');
       setSourcesLoading(false);
@@ -211,9 +212,14 @@ export function LogsPage({
     void loadSources();
   }, [loadSources]);
 
+  const isHubSource = selectedSourceId.startsWith('hub:');
+
   const loadLogs = useCallback(
     async (silent = false) => {
-      if (!selectedAgent || selectedAgent.status !== 'online' || !selectedSourceId) {
+      if (!selectedAgent || !selectedSourceId) {
+        return;
+      }
+      if (!isHubSource && selectedAgent.status !== 'online') {
         return;
       }
       if (!silent) setLogsLoading(true);
@@ -235,7 +241,7 @@ export function LogsPage({
         if (!silent) setLogsLoading(false);
       }
     },
-    [selectedAgent, selectedSourceId, lineCount, levelFilter, debouncedQuery],
+    [selectedAgent, selectedSourceId, isHubSource, lineCount, levelFilter, debouncedQuery],
   );
 
   useEffect(() => {
@@ -245,14 +251,17 @@ export function LogsPage({
 
   // Mode Live (auto-refresh toutes les 3 secondes, Option A)
   useEffect(() => {
-    if (!live || livePausedByScroll || !selectedAgent || selectedAgent.status !== 'online' || !selectedSourceId) {
+    if (!live || livePausedByScroll || !selectedAgent || !selectedSourceId) {
+      return;
+    }
+    if (!isHubSource && selectedAgent.status !== 'online') {
       return;
     }
     const id = setInterval(() => {
       void loadLogs(true);
     }, 3000);
     return () => clearInterval(id);
-  }, [live, livePausedByScroll, selectedAgent, selectedSourceId, loadLogs]);
+  }, [live, livePausedByScroll, selectedAgent, selectedSourceId, isHubSource, loadLogs]);
 
   // Auto-scroll vers le bas à l'arrivée de nouvelles entrées si l'utilisateur est en bas
   useEffect(() => {
@@ -442,7 +451,7 @@ export function LogsPage({
                 variant="ghost"
                 size="sm"
                 onClick={() => void loadSources()}
-                disabled={sourcesLoading || selectedAgent?.status !== 'online'}
+                disabled={sourcesLoading || !selectedAgent}
                 title="Actualiser la liste des sources"
                 className="h-7 w-7 p-0"
               >
@@ -450,18 +459,22 @@ export function LogsPage({
               </Button>
             </div>
 
-            {selectedAgent?.status !== 'online' ? (
-              <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-3 text-xs text-zinc-500">
-                Ce serveur est actuellement hors ligne. Les logs sont consultables uniquement lorsqu&apos;il est connecté.
+            {selectedAgent?.status !== 'online' && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-700 dark:text-amber-300">
+                Serveur hors ligne : l&apos;historique des connexions (Hub) reste consultable ci-dessous.
               </div>
-            ) : !supportsLogs ? (
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300 space-y-1">
+            )}
+
+            {selectedAgent?.status === 'online' && !supportsLogs && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-700 dark:text-amber-300 space-y-0.5">
                 <div className="font-semibold">Agent à mettre à jour</div>
                 <p>
-                  La version actuelle de l&apos;agent sur ce serveur ne supporte pas encore la collecte de logs.
+                  Mettez à jour l&apos;agent en v0.9+ pour consulter les fichiers <code className="font-mono">/var/log</code>.
                 </p>
               </div>
-            ) : sourcesLoading && sources.length === 0 ? (
+            )}
+
+            {sourcesLoading && sources.length === 0 ? (
               <div className="space-y-2 px-1 py-4 text-xs text-zinc-500">
                 Découverte des journaux système…
               </div>
@@ -510,7 +523,9 @@ export function LogsPage({
                             >
                               <div className="min-w-0">
                                 <div className="text-xs truncate flex items-center gap-1.5">
-                                  {src.kind === 'journal' ? (
+                                  {src.kind === 'hub' ? (
+                                    <Wifi className="h-3 w-3 shrink-0 text-emerald-500" />
+                                  ) : src.kind === 'journal' ? (
                                     <Terminal className="h-3 w-3 shrink-0 text-violet-500" />
                                   ) : src.kind === 'aggregate' ? (
                                     <AlertTriangle className="h-3 w-3 shrink-0 text-amber-500" />
@@ -528,6 +543,10 @@ export function LogsPage({
                               {src.size_bytes ? (
                                 <span className="text-[10px] font-mono text-zinc-400 shrink-0 mt-0.5">
                                   {fmtBytes(src.size_bytes)}
+                                </span>
+                              ) : src.kind === 'hub' ? (
+                                <span className="text-[9px] uppercase tracking-wide rounded px-1 py-0.5 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 shrink-0">
+                                  hub
                                 </span>
                               ) : src.kind === 'journal' ? (
                                 <span className="text-[9px] uppercase tracking-wide rounded px-1 py-0.5 bg-violet-500/10 text-violet-600 dark:text-violet-300 shrink-0">
@@ -587,7 +606,7 @@ export function LogsPage({
                 <Button
                   size="sm"
                   variant={live ? 'primary' : 'default'}
-                  disabled={!selectedSourceId || selectedAgent?.status !== 'online'}
+                  disabled={!selectedSourceId || (!isHubSource && selectedAgent?.status !== 'online')}
                   onClick={() => {
                     if (live) {
                       setLive(false);
@@ -620,7 +639,7 @@ export function LogsPage({
                   size="sm"
                   variant="default"
                   onClick={() => void loadLogs(false)}
-                  disabled={logsLoading || !selectedSourceId || selectedAgent?.status !== 'online'}
+                  disabled={logsLoading || !selectedSourceId || (!isHubSource && selectedAgent?.status !== 'online')}
                   title="Rafraîchir maintenant"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${logsLoading ? 'animate-spin' : ''}`} />
@@ -758,9 +777,9 @@ export function LogsPage({
                 <div className="p-6 text-center text-xs text-red-600 dark:text-red-400">
                   {logsError}
                 </div>
-              ) : selectedAgent?.status !== 'online' ? (
+              ) : !isHubSource && selectedAgent?.status !== 'online' ? (
                 <div className="p-10 text-center text-xs text-zinc-500">
-                  Sélectionnez un serveur en ligne pour consulter ses journaux.
+                  Sélectionnez la source « Connexions &amp; Déconnexions » pour voir la cause, ou un serveur en ligne pour ses fichiers système.
                 </div>
               ) : !selectedSourceId ? (
                 <div className="p-10 text-center text-xs text-zinc-500">

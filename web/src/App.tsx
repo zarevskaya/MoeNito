@@ -560,7 +560,7 @@ export function App() {
             void loadSettings();
             void loadFiring();
           }}
-          version={auth.version || '0.9.0'}
+          version={auth.version || '0.9.1'}
         />
       )}
 

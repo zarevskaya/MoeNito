@@ -205,6 +205,8 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	pingTicker := time.NewTicker(20 * time.Second)
+	defer pingTicker.Stop()
 
 	for {
 		select {
@@ -215,6 +217,13 @@ func (c *Client) connectAndServe(ctx context.Context) error {
 			return ctx.Err()
 		case err := <-readErr:
 			return err
+		case <-pingTicker.C:
+			writeMu.Lock()
+			err := conn.WriteControl(websocket.PingMessage, []byte("keepalive"), time.Now().Add(5*time.Second))
+			writeMu.Unlock()
+			if err != nil {
+				return fmt.Errorf("websocket ping: %w", err)
+			}
 		case <-ticker.C:
 			if err := c.pushMetrics(connCtx, writeRaw, dockerOK); err != nil {
 				return err

@@ -3,7 +3,7 @@
 <h1 align="center">MoeNito</h1>
 
 <p align="center">
-  <a href="https://github.com/zarevskaya/MoeNito/releases"><img src="https://img.shields.io/badge/version-0.9.0-blue" alt="Version 0.9.0"></a>
+  <a href="https://github.com/zarevskaya/MoeNito/releases"><img src="https://img.shields.io/badge/version-0.9.1-blue" alt="Version 0.9.1"></a>
   <img src="https://img.shields.io/badge/Docker-Compose-2496ED" alt="Docker Compose">
   <img src="https://img.shields.io/badge/Go-1.24-00ADD8" alt="Go 1.24">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-lightgrey" alt="Licence MIT"></a>
@@ -119,7 +119,7 @@ services:
       - moenito-agent-net
 
   agent:
-    image: ghcr.io/zarevskaya/moenito-agent:0.9.0
+    image: ghcr.io/zarevskaya/moenito-agent:0.9.1
     container_name: moenito-agent
     restart: unless-stopped
     read_only: true

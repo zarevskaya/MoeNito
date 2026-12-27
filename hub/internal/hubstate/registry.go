@@ -117,6 +117,13 @@ func (r *Registry) IsOnline(agentID string) bool {
 	return r.online[agentID]
 }
 
+func (r *Registry) HasSender(agentID string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	cur, ok := r.senders[agentID]
+	return ok && cur.send != nil
+}
+
 func (r *Registry) UpdateLatest(agentID string, ts int64, sys model.SystemMetrics, exts map[string]json.RawMessage, containersCount int) {
 	cp := sys
 	r.mu.Lock()

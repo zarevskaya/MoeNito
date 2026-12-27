@@ -69,7 +69,7 @@ export interface LogSource {
   id: string;
   name: string;
   category: LogCategory;
-  kind: 'file' | 'journal' | 'aggregate';
+  kind: 'file' | 'journal' | 'aggregate' | 'hub';
   path?: string;
   description?: string;
   size_bytes?: number;
