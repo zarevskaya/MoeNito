@@ -8,9 +8,18 @@ import (
 	"moenito/hub/internal/domain"
 )
 
-type ProbeRepo struct{ db *sql.DB }
+type ProbeRepo struct {
+	db     *sql.DB
+	readDB *sql.DB
+}
 
-func NewProbeRepo(db *sql.DB) *ProbeRepo { return &ProbeRepo{db: db} }
+func NewProbeRepo(db *sql.DB) *ProbeRepo { return &ProbeRepo{db: db, readDB: db} }
+
+func (r *ProbeRepo) SetReadDB(rd *sql.DB) {
+	if rd != nil {
+		r.readDB = rd
+	}
+}
 
 const probeCols = `id, name, url, interval_sec, timeout_sec, expected_status, tls_warn_days, enabled, last_status, last_code, last_latency_ms, last_error, tls_expiry_at, last_checked_at, created_at, updated_at`
 
@@ -30,7 +39,7 @@ func scanProbe(row interface{ Scan(dest ...any) error }) (*domain.HTTPProbe, err
 }
 
 func (r *ProbeRepo) List(ctx context.Context) ([]domain.HTTPProbe, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+probeCols+` FROM http_probes ORDER BY name ASC`)
+	rows, err := r.readDB.QueryContext(ctx, `SELECT `+probeCols+` FROM http_probes ORDER BY name ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +56,7 @@ func (r *ProbeRepo) List(ctx context.Context) ([]domain.HTTPProbe, error) {
 }
 
 func (r *ProbeRepo) GetByID(ctx context.Context, id string) (*domain.HTTPProbe, error) {
-	p, err := scanProbe(r.db.QueryRowContext(ctx, `SELECT `+probeCols+` FROM http_probes WHERE id=?`, id))
+	p, err := scanProbe(r.readDB.QueryRowContext(ctx, `SELECT `+probeCols+` FROM http_probes WHERE id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -109,7 +118,7 @@ func (r *ProbeRepo) ListRecentChecks(ctx context.Context, probeID string, limit 
 	if limit <= 0 || limit > 200 {
 		limit = 30
 	}
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := r.readDB.QueryContext(ctx,
 		`SELECT id, probe_id, up, status_code, latency_ms, error, checked_at FROM http_probe_checks WHERE probe_id=? ORDER BY checked_at DESC, id DESC LIMIT ?`,
 		probeID, limit)
 	if err != nil {
@@ -134,7 +143,7 @@ func (r *ProbeRepo) ListRecentChecks(ctx context.Context, probeID string, limit 
 }
 
 func (r *ProbeRepo) UptimeSinceBatch(ctx context.Context, since int64) (map[string]float64, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := r.readDB.QueryContext(ctx,
 		`SELECT probe_id, COUNT(*), COALESCE(SUM(up), 0) FROM http_probe_checks WHERE checked_at >= ? GROUP BY probe_id`,
 		since)
 	if err != nil {

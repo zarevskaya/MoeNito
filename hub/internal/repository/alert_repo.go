@@ -111,7 +111,7 @@ func (r *AlertRepo) GetRuleByID(ctx context.Context, id string) (*domain.AlertRu
 	var ru domain.AlertRule
 	var agentID, probeID sql.NullString
 	var en int
-	err := r.db.QueryRowContext(ctx,
+	err := r.readDB.QueryRowContext(ctx,
 		`SELECT id, agent_id, probe_id, target_tag, metric, operator, threshold, for_seconds, severity, enabled, created_at, updated_at FROM alert_rules WHERE id=?`,
 		id).Scan(&ru.ID, &agentID, &probeID, &ru.TargetTag, &ru.Metric, &ru.Operator, &ru.Threshold, &ru.ForSeconds, &ru.Severity, &en, &ru.CreatedAt, &ru.UpdatedAt)
 	if err == sql.ErrNoRows {

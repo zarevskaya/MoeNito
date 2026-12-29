@@ -74,6 +74,7 @@ func main() {
 		metricsRepo.SetReadDB(readDB)
 		alertRepo.SetReadDB(readDB)
 		connEventRepo.SetReadDB(readDB)
+		probeRepo.SetReadDB(readDB)
 		settingsRepo.SetReadDB(readDB)
 	}
 
@@ -108,6 +109,7 @@ func main() {
 		logger.Warn("failed to mark orphan os jobs interrupted at startup", "error", err)
 	}
 	alertSvc := service.NewAlertService(alertRepo, agentRepo, bus)
+	alertSvc.SetProbes(probeRepo)
 	probeSvc := service.NewProbeService(probeRepo, bus, logger)
 	probeSvc.SetAlerts(alertSvc)
 	ingestSvc := service.NewIngestService(agentRepo, metricsRepo, alertSvc, state, bus)

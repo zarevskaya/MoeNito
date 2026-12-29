@@ -19,10 +19,11 @@ import (
 type AlertService struct {
 	repo   *repository.AlertRepo
 	agents *repository.AgentRepo
+	probes *repository.ProbeRepo
 	bus    *EventBus
 
 	mu          sync.Mutex
-	breachSince map[string]int64 // "ruleID:agentID" -> unix ts
+	breachSince map[string]int64 // "ruleID:agentID" ou "probe:ruleID:probeID" -> unix ts
 	rulesCache  []domain.AlertRule
 	rulesLoaded bool
 }
@@ -34,6 +35,10 @@ func NewAlertService(repo *repository.AlertRepo, agents *repository.AgentRepo, b
 		bus:         bus,
 		breachSince: make(map[string]int64),
 	}
+}
+
+func (s *AlertService) SetProbes(probes *repository.ProbeRepo) {
+	s.probes = probes
 }
 
 func isProbeMetric(metric string) bool {
@@ -90,8 +95,22 @@ func (s *AlertService) CreateRuleFull(ctx context.Context, agentID, probeID *str
 	if isProbeMetric(metric) {
 		agentID = nil
 		targetTag = ""
-		if probeID != nil && strings.TrimSpace(*probeID) == "" {
-			probeID = nil
+		if probeID != nil {
+			trimmed := strings.TrimSpace(*probeID)
+			if trimmed == "" {
+				probeID = nil
+			} else {
+				probeID = &trimmed
+				if s.probes != nil {
+					p, err := s.probes.GetByID(ctx, trimmed)
+					if err != nil {
+						return nil, err
+					}
+					if p == nil {
+						return nil, errors.New("sonde introuvable")
+					}
+				}
+			}
 		}
 	} else {
 		probeID = nil
@@ -147,8 +166,22 @@ func (s *AlertService) UpdateRuleFull(ctx context.Context, id string, agentID, p
 	if isProbeMetric(metric) {
 		agentID = nil
 		targetTag = ""
-		if probeID != nil && strings.TrimSpace(*probeID) == "" {
-			probeID = nil
+		if probeID != nil {
+			trimmed := strings.TrimSpace(*probeID)
+			if trimmed == "" {
+				probeID = nil
+			} else {
+				probeID = &trimmed
+				if s.probes != nil {
+					p, err := s.probes.GetByID(ctx, trimmed)
+					if err != nil {
+						return nil, err
+					}
+					if p == nil {
+						return nil, errors.New("sonde introuvable")
+					}
+				}
+			}
 		}
 	} else {
 		probeID = nil
@@ -225,6 +258,26 @@ func (s *AlertService) ImportRule(ctx context.Context, ru domain.AlertRule) (boo
 			}
 		}
 	}
+	if ru.ProbeID != nil {
+		trimmed := strings.TrimSpace(*ru.ProbeID)
+		if trimmed == "" {
+			ru.ProbeID = nil
+		} else {
+			ru.ProbeID = &trimmed
+			if s.probes != nil {
+				p, err := s.probes.GetByID(ctx, trimmed)
+				if err != nil {
+					return false, err
+				}
+				if p == nil {
+					return false, nil
+				}
+			} else {
+				// Sans ProbeRepo configuré, ne pas risquer une violation de clé étrangère sur http_probes.
+				return false, nil
+			}
+		}
+	}
 	ru.ID = strings.TrimSpace(ru.ID)
 	if ru.ID == "" {
 		idBytes := make([]byte, 8)
@@ -286,8 +339,9 @@ func (s *AlertService) DeleteRule(ctx context.Context, id string) error {
 func (s *AlertService) clearRuleBreach(id string) {
 	s.mu.Lock()
 	prefix := id + ":"
+	probePrefix := "probe:" + id + ":"
 	for k := range s.breachSince {
-		if strings.HasPrefix(k, prefix) {
+		if strings.HasPrefix(k, prefix) || strings.HasPrefix(k, probePrefix) {
 			delete(s.breachSince, k)
 		}
 	}
