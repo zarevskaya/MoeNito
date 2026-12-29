@@ -2,7 +2,7 @@ name: moenito
 
 services:
   hub:
-    image: ghcr.io/zarevskaya/moenito-hub:${MOENITO_VERSION:-0.9.1}
+    image: ghcr.io/zarevskaya/moenito-hub:${MOENITO_VERSION:-0.9.2}
     # Pour construire localement : décommentez les lignes suivantes
     # build:
     #   context: .
@@ -73,7 +73,7 @@ services:
 
   agent:
     profiles: ["agent"]
-    image: ghcr.io/zarevskaya/moenito-agent:${MOENITO_VERSION:-0.9.1}
+    image: ghcr.io/zarevskaya/moenito-agent:${MOENITO_VERSION:-0.9.2}
     # Pour construire localement : décommentez les lignes suivantes
     # build:
     #   context: .
@@ -92,7 +92,7 @@ services:
       - docker-socket-proxy
     environment:
       MOENITO_HUB_URL: ws://hub:8090/ws/agent
-      MOENITO_AGENT_TOKEN: ${MOENITO_AGENT_TOKEN:?Ajoutez MOENITO_AGENT_TOKEN dans .env}
+      MOENITO_AGENT_TOKEN: ${MOENITO_AGENT_TOKEN:-}
       MOENITO_HOSTNAME: ${MOENITO_HOSTNAME:-local}
       MOENITO_INTERVAL_SEC: ${MOENITO_INTERVAL_SEC:-10}
       MOENITO_DOCKER_HOST: ${MOENITO_DOCKER_HOST:-tcp://docker-socket-proxy:2375}

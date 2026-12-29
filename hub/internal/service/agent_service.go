@@ -145,7 +145,7 @@ func BuildAgentCompose(name, hubWSURL, token, version string) string {
 	}
 	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
 	if version == "" {
-		version = "0.9.1"
+		version = "0.9.2"
 	}
 	return fmt.Sprintf(`name: moenito-agent
 

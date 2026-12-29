@@ -144,15 +144,41 @@ table inet filter {
 	iptContent := `
 *filter
 :INPUT DROP [0:0]
--A INPUT -p tcp --dport 22 -j ACCEPT
--A INPUT -p udp --dport 53 -j DROP
+:FORWARD DROP [0:0]
+:OUTPUT ACCEPT [0:0]
+-A INPUT -s 192.168.1.0/24 -p tcp --dport 22 -j ACCEPT
+-A INPUT -i eth0 -s 10.0.0.0/8 -p tcp --dport 8080 -j ACCEPT
+-A INPUT -i wg0 -p udp --dport 53 -j DROP
+-A INPUT -p tcp --dport 443 -j ACCEPT
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+-A INPUT -p tcp --dport 9999 -j ACCEPT
+COMMIT
+*mangle
+:INPUT ACCEPT [0:0]
 COMMIT
 `
 	if err := os.WriteFile(iptFile, []byte(iptContent), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ipol, irules := parseIPTablesFile(iptFile)
-	if ipol != "deny" || len(irules) != 2 {
+	if ipol != "deny" || len(irules) != 4 {
 		t.Fatalf("unexpected iptables parse: pol=%s rules=%+v", ipol, irules)
+	}
+	if irules[0].Source != "192.168.1.0/24" {
+		t.Fatalf("expected source 192.168.1.0/24, got %q", irules[0].Source)
+	}
+	if irules[1].Source != "10.0.0.0/8 (eth0)" {
+		t.Fatalf("expected source 10.0.0.0/8 (eth0), got %q", irules[1].Source)
+	}
+	if irules[2].Source != "wg0" {
+		t.Fatalf("expected source wg0, got %q", irules[2].Source)
+	}
+	if irules[3].Source != "Anywhere" {
+		t.Fatalf("expected source Anywhere, got %q", irules[3].Source)
 	}
 }

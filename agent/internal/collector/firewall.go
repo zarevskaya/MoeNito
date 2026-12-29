@@ -410,6 +410,8 @@ func parseNftablesFile(path string) (string, []FirewallRule) {
 var (
 	reIptPolicy = regexp.MustCompile(`^:INPUT\s+(ACCEPT|DROP)\b`)
 	reIptRule   = regexp.MustCompile(`^-A\s+INPUT\b.*?-p\s+(tcp|udp)\b.*?(?:--dport|--dports)\s+([0-9,:]+)\b.*?-j\s+(ACCEPT|DROP|REJECT)\b`)
+	reIptSource = regexp.MustCompile(`(?:^|\s)(!\s+)?(?:-s|--source|--src)\s+(\S+)`)
+	reIptIface  = regexp.MustCompile(`(?:^|\s)(!\s+)?(?:-i|--in-interface)\s+(\S+)`)
 )
 
 func detectIPTables() (FirewallInfo, bool) {
@@ -427,7 +429,7 @@ func detectIPTables() (FirewallInfo, bool) {
 			defIn = pol
 		}
 		for _, r := range rs {
-			key := r.Action + "|" + r.Proto + "|" + r.Port
+			key := r.Action + "|" + r.Proto + "|" + r.Port + "|" + r.Source
 			if _, ok := seen[key]; ok {
 				continue
 			}
@@ -450,6 +452,41 @@ func detectIPTables() (FirewallInfo, bool) {
 	}, true
 }
 
+func parseIPTablesSource(line string) string {
+	var src string
+	if m := reIptSource.FindStringSubmatch(line); len(m) == 3 {
+		cidr := strings.TrimSpace(m[2])
+		if cidr != "" && cidr != "0.0.0.0/0" && cidr != "::/0" {
+			if strings.TrimSpace(m[1]) != "" {
+				src = "!" + cidr
+			} else {
+				src = cidr
+			}
+		}
+	}
+	var iface string
+	if m := reIptIface.FindStringSubmatch(line); len(m) == 3 {
+		ifName := strings.TrimSpace(m[2])
+		if ifName != "" {
+			if strings.TrimSpace(m[1]) != "" {
+				iface = "!" + ifName
+			} else {
+				iface = ifName
+			}
+		}
+	}
+	switch {
+	case src != "" && iface != "":
+		return src + " (" + iface + ")"
+	case src != "":
+		return src
+	case iface != "":
+		return iface
+	default:
+		return "Anywhere"
+	}
+}
+
 func parseIPTablesFile(path string) (string, []FirewallRule) {
 	defIn := "unknown"
 	f, err := os.Open(path)
@@ -458,9 +495,24 @@ func parseIPTablesFile(path string) (string, []FirewallRule) {
 	}
 	defer f.Close()
 	var rules []FirewallRule
+	inFilter := false
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "*") {
+			inFilter = line == "*filter"
+			continue
+		}
+		if line == "COMMIT" {
+			inFilter = false
+			continue
+		}
+		if !inFilter {
+			continue
+		}
 		if m := reIptPolicy.FindStringSubmatch(line); len(m) == 2 {
 			if m[1] == "DROP" {
 				defIn = "deny"
@@ -477,6 +529,7 @@ func parseIPTablesFile(path string) (string, []FirewallRule) {
 			case "REJECT":
 				act = "reject"
 			}
+			src := parseIPTablesSource(line)
 			for _, part := range strings.Split(m[2], ",") {
 				port := strings.TrimSpace(part)
 				if port == "" {
@@ -486,7 +539,7 @@ func parseIPTablesFile(path string) (string, []FirewallRule) {
 					Action: act,
 					Port:   port,
 					Proto:  proto,
-					Source: "Anywhere",
+					Source: src,
 				})
 			}
 		}

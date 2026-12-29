@@ -3,7 +3,7 @@
 <h1 align="center">MoeNito</h1>
 
 <p align="center">
-  <a href="https://github.com/zarevskaya/MoeNito/releases"><img src="https://img.shields.io/badge/version-0.9.1-blue" alt="Version 0.9.1"></a>
+  <a href="https://github.com/zarevskaya/MoeNito/releases"><img src="https://img.shields.io/badge/version-0.9.2-blue" alt="Version 0.9.2"></a>
   <img src="https://img.shields.io/badge/Docker-Compose-2496ED" alt="Docker Compose">
   <img src="https://img.shields.io/badge/Go-1.24-00ADD8" alt="Go 1.24">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-lightgrey" alt="Licence MIT"></a>
@@ -52,7 +52,7 @@ MoeNito repose sur deux éléments légers :
 2. Téléchargez l’image, démarrez le **Hub** et récupérez le code d’installation dans les logs :
    ```bash
    docker compose pull && docker compose up -d
-   docker compose logs moenito-hub | grep setup_code
+   docker compose logs hub | grep setup_code
    ```
 3. Ouvrez `http://<IP-du-serveur>:8090` dans votre navigateur, saisissez le code d’installation et créez votre compte administrateur.
 4. *(Optionnel)* Pour surveiller également la machine qui héberge le Hub :
@@ -119,7 +119,7 @@ services:
       - moenito-agent-net
 
   agent:
-    image: ghcr.io/zarevskaya/moenito-agent:0.9.1
+    image: ghcr.io/zarevskaya/moenito-agent:0.9.2
     container_name: moenito-agent
     restart: unless-stopped
     read_only: true
