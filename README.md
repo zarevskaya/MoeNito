@@ -17,14 +17,16 @@ Conçue pour un usage personnel ou homelab (**un seul compte administrateur**), 
 
 ## Ce que MoeNito permet de suivre
 
-- **Ressources en temps réel & historique** : CPU, mémoire RAM, disques, débit réseau, charge système et temps d’activité (graphiques sur 1h, 24h, 7j et 30j).
-- **Conteneurs Docker** : liste des conteneurs, état, santé, consommation CPU et RAM.
+- **Ressources en temps réel & historique** : CPU, mémoire RAM, disques, débit réseau, charge système, disponibilité **7j / 30j** et temps d’activité (graphiques sur 1h, 24h, 7j et 30j).
+- **Organisation des serveurs** : notes, tags, mode **maintenance (silence)** temporaire pour suspendre les alertes pendant une intervention, et indicateur lorsqu’un agent a une mise à jour disponible.
+- **Conteneurs Docker** : liste des conteneurs, état, santé, consommation CPU et RAM (avec exclusions configurables par serveur).
+- **Sondes HTTP & SSL** : surveillez la disponibilité, le temps de réponse et la date d’expiration des certificats TLS de vos services web, avec historique visuel et test en 1 clic.
 - **Mises à jour du système (optionnel)** : détection des paquets à mettre à jour, lancement des mises à jour en 1 clic, nettoyage et redémarrage guidé si nécessaire.
 - **Sécurité & réseau (optionnel)** : détection du pare-feu (UFW, firewalld, nftables, iptables), analyse des ports ouverts et de leur niveau de risque, état et configuration simplifiée de **Fail2ban**.
 - **Santé matérielle & diagnostic (optionnel)** : températures CPU/matériel, état SMART des disques, Top 5 des processus (CPU/RAM) et état des services système clés.
-- **Logs système par serveur** : consultation à la demande dans un onglet dédié, triée par catégories (*Vue rapide / Erreurs*, *Système & Noyau*, *Sécurité & Accès*, *Paquets & OS*, *Services & Web*), avec filtres par sévérité et par service, recherche avec surlignage, mode **Live (3s)**, export `.log`, lecture directe `/var/log` et support `journalctl` (Debian 12/13).
-- **Alertes & notifications** : seuils personnalisables (CPU, RAM, disque, température, serveur hors ligne, conteneurs arrêtés, mises à jour de sécurité, Fail2ban) avec envoi vers **Gotify**, **ntfy**, **Discord**, **Telegram** ou **Webhook**.
-- **Sécurité du compte & sauvegardes** : code d’installation unique au premier lancement, mot de passe modifiable, double authentification (2FA + codes de secours), sauvegarde/restauration chiffrée de la configuration (`.moenito` protégé par mot de passe : serveurs, règles d’alerte, réglages et secrets des canaux) et sauvegardes SQLite automatiques quotidiennes (rotation sur 7 jours).
+- **Logs système par serveur** : consultation à la demande par catégories (*Erreurs*, *Système*, *Sécurité*, *Paquets*, *Services*), filtres, recherche, mode **Live (3s)**, export `.log` et support `/var/log` + `journalctl`.
+- **Alertes & notifications** : gestion simple par **serveur** et par **sonde HTTP/SSL** avec interrupteurs ON/OFF (CPU, RAM, disque, température, hors ligne, Docker, MAJ sécurité, Fail2ban, coupure/latence/SSL des sondes), copie sur tous les serveurs, sévérité, historique et envoi vers **Gotify**, **ntfy**, **Discord**, **Telegram** ou **Webhook**.
+- **Sécurité du compte & sauvegardes** : code d’installation unique au premier lancement, double authentification (2FA + codes de secours), sauvegarde/restauration chiffrée de la configuration (`.moenito`) et sauvegardes SQLite automatiques quotidiennes (7 jours).
 
 > Tous les modules avancés (Sécurité, Températures/SMART, Processus, Services) peuvent être activés ou masqués individuellement dans **Paramètres**.
 
@@ -57,11 +59,24 @@ MoeNito repose sur deux éléments légers :
 3. Ouvrez `http://<IP-du-serveur>:8090` dans votre navigateur, saisissez le code d’installation et créez votre compte administrateur.
 4. *(Optionnel)* Pour surveiller également la machine qui héberge le Hub :
    - Allez dans **Nœuds**, créez un serveur (ex. `Local`) et copiez le token généré.
-   - Ajoutez-le dans `.env` puis lancez l’agent local :
+   - Ajoutez-le dans `.env` (avec `COMPOSE_PROFILES=agent` pour que les futurs redémarrages incluent toujours l’agent) puis lancez l’agent local :
      ```bash
      sed -i "s|^MOENITO_AGENT_TOKEN=.*|MOENITO_AGENT_TOKEN=mnt_votre_token|" .env
-     docker compose --profile agent pull && docker compose --profile agent up -d
+     echo "COMPOSE_PROFILES=agent" >> .env
+     docker compose pull && docker compose up -d
      ```
+
+---
+
+## Mettre à jour
+
+Depuis le dossier du Hub (ou de l’Agent) :
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Vos réglages (`.env`) et vos données sont conservés. *(Si vous utilisez l’agent local avec le Hub sans `COMPOSE_PROFILES=agent` dans `.env`, ajoutez `--profile agent` aux deux commandes.)*
 
 ---
 
