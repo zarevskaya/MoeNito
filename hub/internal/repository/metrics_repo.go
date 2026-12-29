@@ -4,15 +4,23 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"strings"
 
 	"moenito/hub/internal/domain"
 	"moenito/shared/model"
 )
 
-type MetricsRepo struct{ db *sql.DB }
+type MetricsRepo struct {
+	db     *sql.DB
+	readDB *sql.DB
+}
 
-func NewMetricsRepo(db *sql.DB) *MetricsRepo { return &MetricsRepo{db: db} }
+func NewMetricsRepo(db *sql.DB) *MetricsRepo { return &MetricsRepo{db: db, readDB: db} }
+
+func (r *MetricsRepo) SetReadDB(rd *sql.DB) {
+	if rd != nil {
+		r.readDB = rd
+	}
+}
 
 func (r *MetricsRepo) InsertRaw(ctx context.Context, agentID string, ts int64, s model.SystemMetrics, extensions map[string]json.RawMessage) error {
 	extra := map[string]any{"disks": s.Disks}
@@ -54,7 +62,7 @@ func (r *MetricsRepo) ReplaceContainers(ctx context.Context, agentID string, lis
 }
 
 func (r *MetricsRepo) ListContainers(ctx context.Context, agentID string) ([]model.ContainerStat, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := r.readDB.QueryContext(ctx,
 		`SELECT container_id, name, image, state, status_text, health, cpu_pct, mem_used, mem_limit, net_rx_bps, net_tx_bps, started_at
 		 FROM agent_containers WHERE agent_id = ? ORDER BY CASE WHEN state='running' THEN 0 ELSE 1 END, name ASC`, agentID)
 	if err != nil {
@@ -75,7 +83,7 @@ func (r *MetricsRepo) ListContainers(ctx context.Context, agentID string) ([]mod
 func (r *MetricsRepo) LatestSystem(ctx context.Context, agentID string) (*model.SystemMetrics, map[string]json.RawMessage, error) {
 	var s model.SystemMetrics
 	var extraRaw string
-	err := r.db.QueryRowContext(ctx,
+	err := r.readDB.QueryRowContext(ctx,
 		`SELECT cpu_pct, mem_used, mem_total, mem_pct, swap_used, swap_total, load_1, load_5, load_15, net_rx_bps, net_tx_bps, disk_read_bps, disk_write_bps, disk_used_pct, uptime_sec, extra_json
 		 FROM metrics_raw WHERE agent_id = ? ORDER BY ts DESC LIMIT 1`, agentID).
 		Scan(&s.CPUPct, &s.MemUsed, &s.MemTotal, &s.MemPct, &s.SwapUsed, &s.SwapTotal, &s.Load1, &s.Load5, &s.Load15, &s.NetRxBps, &s.NetTxBps, &s.DiskReadBps, &s.DiskWriteBps, &s.DiskUsedPct, &s.UptimeSec, &extraRaw)
@@ -99,52 +107,23 @@ type LatestAgentSnapshot struct {
 	Extensions map[string]json.RawMessage
 }
 
-// LatestSystemBatch récupère les dernières métriques de plusieurs agents en une seule requête SQL.
+// LatestSystemBatch récupère les dernières métriques de plusieurs agents via l'index primaire (agent_id, ts DESC)
+// pour éviter un scan/tri complet de metrics_raw avec ROW_NUMBER().
 func (r *MetricsRepo) LatestSystemBatch(ctx context.Context, agentIDs []string) (map[string]LatestAgentSnapshot, error) {
 	out := make(map[string]LatestAgentSnapshot, len(agentIDs))
 	if len(agentIDs) == 0 {
 		return out, nil
 	}
-	placeholders := strings.Repeat("?,", len(agentIDs))
-	placeholders = placeholders[:len(placeholders)-1]
-	args := make([]any, len(agentIDs))
-	for i, id := range agentIDs {
-		args[i] = id
-	}
-	query := `
-		SELECT agent_id, cpu_pct, mem_used, mem_total, mem_pct, swap_used, swap_total,
-		       load_1, load_5, load_15, net_rx_bps, net_tx_bps, disk_read_bps, disk_write_bps,
-		       disk_used_pct, uptime_sec, extra_json
-		FROM (
-			SELECT agent_id, cpu_pct, mem_used, mem_total, mem_pct, swap_used, swap_total,
-			       load_1, load_5, load_15, net_rx_bps, net_tx_bps, disk_read_bps, disk_write_bps,
-			       disk_used_pct, uptime_sec, extra_json,
-			       ROW_NUMBER() OVER (PARTITION BY agent_id ORDER BY ts DESC) AS rn
-			FROM metrics_raw
-			WHERE agent_id IN (` + placeholders + `)
-		)
-		WHERE rn = 1`
-	rows, err := r.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var agentID string
-		var s model.SystemMetrics
-		var extraRaw string
-		if err := rows.Scan(&agentID, &s.CPUPct, &s.MemUsed, &s.MemTotal, &s.MemPct, &s.SwapUsed, &s.SwapTotal, &s.Load1, &s.Load5, &s.Load15, &s.NetRxBps, &s.NetTxBps, &s.DiskReadBps, &s.DiskWriteBps, &s.DiskUsedPct, &s.UptimeSec, &extraRaw); err != nil {
+	for _, id := range agentIDs {
+		s, exts, err := r.LatestSystem(ctx, id)
+		if err != nil {
 			return nil, err
 		}
-		var extra struct {
-			Disks      []model.DiskStat           `json:"disks"`
-			Extensions map[string]json.RawMessage `json:"extensions"`
+		if s != nil {
+			out[id] = LatestAgentSnapshot{Metrics: s, Extensions: exts}
 		}
-		_ = json.Unmarshal([]byte(extraRaw), &extra)
-		s.Disks = extra.Disks
-		out[agentID] = LatestAgentSnapshot{Metrics: &s, Extensions: extra.Extensions}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // QuerySeries lit automatiquement depuis metrics_raw (1h/24h), metrics_5m (7d) ou metrics_1h (30d).
@@ -172,7 +151,7 @@ func (r *MetricsRepo) QuerySeries(ctx context.Context, agentID, rangeKey string,
 }
 
 func (r *MetricsRepo) queryRaw(ctx context.Context, agentID string, since int64) ([]domain.MetricPoint, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := r.readDB.QueryContext(ctx,
 		`SELECT ts, cpu_pct, mem_pct, mem_used, load_1, net_rx_bps, net_tx_bps, disk_read_bps, disk_write_bps, disk_used_pct
 		 FROM metrics_raw WHERE agent_id = ? AND ts >= ? ORDER BY ts ASC`, agentID, since)
 	if err != nil {
@@ -191,7 +170,7 @@ func (r *MetricsRepo) queryRaw(ctx context.Context, agentID string, since int64)
 }
 
 func (r *MetricsRepo) queryAgg(ctx context.Context, table, agentID string, since int64) ([]domain.MetricPoint, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := r.readDB.QueryContext(ctx,
 		`SELECT bucket_ts, cpu_pct_avg, cpu_pct_max, mem_pct_avg, mem_pct_max, mem_used_avg, load_1_avg, net_rx_bps_avg, net_tx_bps_avg, disk_read_avg, disk_write_avg, disk_used_max
 		 FROM `+table+` WHERE agent_id = ? AND bucket_ts >= ? ORDER BY bucket_ts ASC`, agentID, since)
 	if err != nil {

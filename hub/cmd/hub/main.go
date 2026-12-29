@@ -50,6 +50,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	readDB, err := db.OpenReadOnly(cfg.DBPath)
+	if err != nil {
+		logger.Warn("failed to open sqlite read-only pool, falling back to single connection", "error", err)
+	} else if readDB != nil {
+		defer readDB.Close()
+	}
+
 	// Repositories
 	userRepo := repository.NewUserRepo(sqlDB)
 	sessionRepo := repository.NewSessionRepo(sqlDB)
@@ -60,6 +67,15 @@ func main() {
 	connEventRepo := repository.NewConnEventRepo(sqlDB)
 	probeRepo := repository.NewProbeRepo(sqlDB)
 	settingsRepo := repository.NewSettingsRepo(sqlDB)
+	if readDB != nil {
+		userRepo.SetReadDB(readDB)
+		sessionRepo.SetReadDB(readDB)
+		agentRepo.SetReadDB(readDB)
+		metricsRepo.SetReadDB(readDB)
+		alertRepo.SetReadDB(readDB)
+		connEventRepo.SetReadDB(readDB)
+		settingsRepo.SetReadDB(readDB)
+	}
 
 	if err := agentRepo.MarkAllOffline(context.Background()); err != nil {
 		logger.Warn("failed to mark agents offline at startup", "error", err)

@@ -9,9 +9,18 @@ import (
 	"moenito/hub/internal/domain"
 )
 
-type AgentRepo struct{ db *sql.DB }
+type AgentRepo struct {
+	db     *sql.DB
+	readDB *sql.DB
+}
 
-func NewAgentRepo(db *sql.DB) *AgentRepo { return &AgentRepo{db: db} }
+func NewAgentRepo(db *sql.DB) *AgentRepo { return &AgentRepo{db: db, readDB: db} }
+
+func (r *AgentRepo) SetReadDB(rd *sql.DB) {
+	if rd != nil {
+		r.readDB = rd
+	}
+}
 
 func scanAgent(row interface{ Scan(dest ...any) error }) (*domain.Agent, error) {
 	var a domain.Agent
@@ -63,7 +72,7 @@ func (r *AgentRepo) Create(ctx context.Context, a domain.Agent) error {
 }
 
 func (r *AgentRepo) List(ctx context.Context) ([]domain.Agent, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+agentCols+` FROM agents ORDER BY name ASC`)
+	rows, err := r.readDB.QueryContext(ctx, `SELECT `+agentCols+` FROM agents ORDER BY name ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +89,7 @@ func (r *AgentRepo) List(ctx context.Context) ([]domain.Agent, error) {
 }
 
 func (r *AgentRepo) GetByID(ctx context.Context, id string) (*domain.Agent, error) {
-	a, err := scanAgent(r.db.QueryRowContext(ctx, `SELECT `+agentCols+` FROM agents WHERE id = ?`, id))
+	a, err := scanAgent(r.readDB.QueryRowContext(ctx, `SELECT `+agentCols+` FROM agents WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -88,7 +97,7 @@ func (r *AgentRepo) GetByID(ctx context.Context, id string) (*domain.Agent, erro
 }
 
 func (r *AgentRepo) GetByTokenHash(ctx context.Context, tokenHash string) (*domain.Agent, error) {
-	a, err := scanAgent(r.db.QueryRowContext(ctx, `SELECT `+agentCols+` FROM agents WHERE token_hash = ?`, tokenHash))
+	a, err := scanAgent(r.readDB.QueryRowContext(ctx, `SELECT `+agentCols+` FROM agents WHERE token_hash = ?`, tokenHash))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -152,7 +161,7 @@ type AgentAlertContext struct {
 func (r *AgentRepo) GetAlertContext(ctx context.Context, id string) (AgentAlertContext, error) {
 	var out AgentAlertContext
 	var tagsRaw, exclRaw string
-	err := r.db.QueryRowContext(ctx,
+	err := r.readDB.QueryRowContext(ctx,
 		`SELECT maintenance_until, tags, alert_exclusions FROM agents WHERE id=?`, id).
 		Scan(&out.MaintenanceUntil, &tagsRaw, &exclRaw)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -173,7 +182,7 @@ func (r *AgentRepo) SetMaintenance(ctx context.Context, id string, until, now in
 
 func (r *AgentRepo) GetMaintenanceUntil(ctx context.Context, id string) (int64, error) {
 	var until int64
-	err := r.db.QueryRowContext(ctx, `SELECT maintenance_until FROM agents WHERE id=?`, id).Scan(&until)
+	err := r.readDB.QueryRowContext(ctx, `SELECT maintenance_until FROM agents WHERE id=?`, id).Scan(&until)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}

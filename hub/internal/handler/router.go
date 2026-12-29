@@ -54,17 +54,26 @@ func NewRouter(d RouterDeps) http.Handler {
 	r.Route("/api/v1", func(api chi.Router) {
 		api.Use(csrfCheck(d.Cfg))
 
-		// Routes publiques auth
-		api.Get("/auth/status", d.AuthH.Status)
-		api.Post("/auth/setup", d.AuthH.Setup)
-		api.Post("/auth/login", d.AuthH.Login)
-		api.Post("/auth/logout", d.AuthH.Logout)
+		// Routes publiques auth (compressées)
+		api.Group(func(pub chi.Router) {
+			pub.Use(chimw.Compress(5))
+			pub.Get("/auth/status", d.AuthH.Status)
+			pub.Post("/auth/setup", d.AuthH.Setup)
+			pub.Post("/auth/login", d.AuthH.Login)
+			pub.Post("/auth/logout", d.AuthH.Logout)
+		})
 
-		// Routes protégées
+		// Routes protégées sans compression (SSE temps réel & backup binaire SQLite)
+		api.Group(func(privRaw chi.Router) {
+			privRaw.Use(requireAuth(d.AuthSvc))
+			privRaw.Get("/stream", d.SettingsH.StreamSSE)
+			privRaw.Post("/settings/backup", d.SettingsH.BackupDB)
+		})
+
+		// Routes protégées JSON (compressées)
 		api.Group(func(priv chi.Router) {
 			priv.Use(requireAuth(d.AuthSvc))
-
-			priv.Get("/stream", d.SettingsH.StreamSSE)
+			priv.Use(chimw.Compress(5))
 
 			priv.Get("/agents", d.AgentH.List)
 			priv.Post("/agents", d.AgentH.Create)
@@ -109,7 +118,6 @@ func NewRouter(d RouterDeps) http.Handler {
 			priv.Put("/settings", d.SettingsH.Update)
 			priv.Post("/settings/export", d.SettingsH.ExportConfig)
 			priv.Post("/settings/import", d.SettingsH.ImportConfig)
-			priv.Post("/settings/backup", d.SettingsH.BackupDB)
 			priv.Post("/auth/password", d.AuthH.ChangePassword)
 			priv.Get("/auth/totp/status", d.AuthH.TOTPStatus)
 			priv.Post("/auth/totp/setup", d.AuthH.TOTPSetup)
@@ -121,10 +129,10 @@ func NewRouter(d RouterDeps) http.Handler {
 		})
 	})
 
-	// Frontend React embarqué (SPA fallback)
+	// Frontend React embarqué (SPA fallback + gzip + cache long sur /assets/*)
 	if d.WebFS != nil {
 		fileServer := http.FileServer(http.FS(d.WebFS))
-		r.NotFound(func(w http.ResponseWriter, req *http.Request) {
+		spaHandler := chimw.Compress(5)(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			if strings.HasPrefix(req.URL.Path, "/api/") {
 				writeErr(w, http.StatusNotFound, "Route introuvable")
 				return
@@ -133,6 +141,9 @@ func NewRouter(d RouterDeps) http.Handler {
 			if clean != "" {
 				if f, err := d.WebFS.Open(clean); err == nil {
 					_ = f.Close()
+					if strings.HasPrefix(clean, "assets/") {
+						w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+					}
 					fileServer.ServeHTTP(w, req)
 					return
 				}
@@ -143,9 +154,11 @@ func NewRouter(d RouterDeps) http.Handler {
 				return
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(indexBytes)
-		})
+		}))
+		r.NotFound(spaHandler.ServeHTTP)
 	}
 
 	return r

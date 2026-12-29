@@ -8,13 +8,22 @@ import (
 	"moenito/hub/internal/domain"
 )
 
-type UserRepo struct{ db *sql.DB }
+type UserRepo struct {
+	db     *sql.DB
+	readDB *sql.DB
+}
 
-func NewUserRepo(db *sql.DB) *UserRepo { return &UserRepo{db: db} }
+func NewUserRepo(db *sql.DB) *UserRepo { return &UserRepo{db: db, readDB: db} }
+
+func (r *UserRepo) SetReadDB(rd *sql.DB) {
+	if rd != nil {
+		r.readDB = rd
+	}
+}
 
 func (r *UserRepo) HasAny(ctx context.Context) (bool, error) {
 	var c int
-	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&c); err != nil {
+	if err := r.readDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&c); err != nil {
 		return false, err
 	}
 	return c > 0, nil
@@ -32,7 +41,7 @@ func (r *UserRepo) CreateAdmin(ctx context.Context, username, passwordHash strin
 
 func (r *UserRepo) GetByUsername(ctx context.Context, username string) (*domain.User, error) {
 	var u domain.User
-	err := r.db.QueryRowContext(ctx,
+	err := r.readDB.QueryRowContext(ctx,
 		`SELECT id, username, password_hash, created_at, updated_at FROM users WHERE username = ?`,
 		username).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -46,7 +55,7 @@ func (r *UserRepo) GetByUsername(ctx context.Context, username string) (*domain.
 
 func (r *UserRepo) GetAdmin(ctx context.Context) (*domain.User, error) {
 	var u domain.User
-	err := r.db.QueryRowContext(ctx,
+	err := r.readDB.QueryRowContext(ctx,
 		`SELECT id, username, password_hash, created_at, updated_at FROM users WHERE id = 1`,
 	).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {

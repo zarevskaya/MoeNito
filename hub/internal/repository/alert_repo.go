@@ -23,12 +23,21 @@ type AlertEventCounts struct {
 	Resolved int `json:"resolved"`
 }
 
-type AlertRepo struct{ db *sql.DB }
+type AlertRepo struct {
+	db     *sql.DB
+	readDB *sql.DB
+}
 
-func NewAlertRepo(db *sql.DB) *AlertRepo { return &AlertRepo{db: db} }
+func NewAlertRepo(db *sql.DB) *AlertRepo { return &AlertRepo{db: db, readDB: db} }
+
+func (r *AlertRepo) SetReadDB(rd *sql.DB) {
+	if rd != nil {
+		r.readDB = rd
+	}
+}
 
 func (r *AlertRepo) ListRules(ctx context.Context) ([]domain.AlertRule, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id, agent_id, target_tag, metric, operator, threshold, for_seconds, severity, enabled, created_at, updated_at FROM alert_rules ORDER BY created_at DESC`)
+	rows, err := r.readDB.QueryContext(ctx, `SELECT id, agent_id, target_tag, metric, operator, threshold, for_seconds, severity, enabled, created_at, updated_at FROM alert_rules ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +181,7 @@ func (r *AlertRepo) ResolveOpenEvent(ctx context.Context, ruleID, agentID string
 
 func (r *AlertRepo) HasOpenEvent(ctx context.Context, ruleID, agentID string) (bool, error) {
 	var c int
-	err := r.db.QueryRowContext(ctx,
+	err := r.readDB.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM alert_events WHERE rule_id=? AND agent_id=? AND state='firing'`,
 		ruleID, agentID).Scan(&c)
 	return c > 0, err
@@ -234,7 +243,7 @@ func (r *AlertRepo) ListEventsFiltered(ctx context.Context, f AlertEventFilter) 
 	}
 
 	var counts AlertEventCounts
-	_ = r.db.QueryRowContext(ctx, `
+	_ = r.readDB.QueryRowContext(ctx, `
 		SELECT
 			COUNT(*),
 			COALESCE(SUM(CASE WHEN state='firing' THEN 1 ELSE 0 END), 0),
@@ -267,14 +276,14 @@ func (r *AlertRepo) ListEventsFiltered(ctx context.Context, f AlertEventFilter) 
 	}
 
 	var filteredTotal int
-	if err := r.db.QueryRowContext(ctx,
+	if err := r.readDB.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM alert_events e LEFT JOIN agents a ON a.id = e.agent_id`+where,
 		args...).Scan(&filteredTotal); err != nil {
 		return nil, 0, counts, err
 	}
 
 	queryArgs := append(append([]any(nil), args...), limit, offset)
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := r.readDB.QueryContext(ctx, `
 		SELECT e.id, e.rule_id, e.agent_id, COALESCE(a.name, e.agent_id), e.severity, e.state, e.metric, e.value, e.threshold, e.message, e.triggered_at, e.resolved_at
 		FROM alert_events e
 		LEFT JOIN agents a ON a.id = e.agent_id`+where+`

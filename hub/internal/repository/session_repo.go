@@ -8,9 +8,18 @@ import (
 	"moenito/hub/internal/domain"
 )
 
-type SessionRepo struct{ db *sql.DB }
+type SessionRepo struct {
+	db     *sql.DB
+	readDB *sql.DB
+}
 
-func NewSessionRepo(db *sql.DB) *SessionRepo { return &SessionRepo{db: db} }
+func NewSessionRepo(db *sql.DB) *SessionRepo { return &SessionRepo{db: db, readDB: db} }
+
+func (r *SessionRepo) SetReadDB(rd *sql.DB) {
+	if rd != nil {
+		r.readDB = rd
+	}
+}
 
 func (r *SessionRepo) Create(ctx context.Context, s domain.Session) error {
 	_, err := r.db.ExecContext(ctx,
@@ -21,7 +30,7 @@ func (r *SessionRepo) Create(ctx context.Context, s domain.Session) error {
 
 func (r *SessionRepo) Get(ctx context.Context, tokenHash string) (*domain.Session, error) {
 	var s domain.Session
-	err := r.db.QueryRowContext(ctx,
+	err := r.readDB.QueryRowContext(ctx,
 		`SELECT token_hash, user_id, ip, user_agent, expires_at, last_seen_at, created_at FROM sessions WHERE token_hash = ?`,
 		tokenHash).Scan(&s.TokenHash, &s.UserID, &s.IP, &s.UserAgent, &s.ExpiresAt, &s.LastSeenAt, &s.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {

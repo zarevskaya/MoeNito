@@ -8,12 +8,21 @@ import (
 	"moenito/hub/internal/domain"
 )
 
-type SettingsRepo struct{ db *sql.DB }
+type SettingsRepo struct {
+	db     *sql.DB
+	readDB *sql.DB
+}
 
-func NewSettingsRepo(db *sql.DB) *SettingsRepo { return &SettingsRepo{db: db} }
+func NewSettingsRepo(db *sql.DB) *SettingsRepo { return &SettingsRepo{db: db, readDB: db} }
+
+func (r *SettingsRepo) SetReadDB(rd *sql.DB) {
+	if rd != nil {
+		r.readDB = rd
+	}
+}
 
 func (r *SettingsRepo) GetAll(ctx context.Context) (map[string]json.RawMessage, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT key, value_json FROM settings`)
+	rows, err := r.readDB.QueryContext(ctx, `SELECT key, value_json FROM settings`)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +67,7 @@ type ChannelWithSecret struct {
 }
 
 func (r *SettingsRepo) ListChannelsWithSecrets(ctx context.Context) ([]ChannelWithSecret, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := r.readDB.QueryContext(ctx,
 		`SELECT id, kind, name, enabled, config_json, secret_enc, events_json, created_at, updated_at FROM notification_channels ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err

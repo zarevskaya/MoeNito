@@ -15,8 +15,8 @@ import { useLiveStream, type LiveMetricsEvent, type OSJobLogEvent, type OSJobRes
 import { AppShell, type NavKey } from './components/layout/AppShell';
 import { OSJobModal, RebootConfirmModal, type ActiveOSJobState } from './components/OSJobModal';
 import { AuthPage } from './pages/AuthPage';
+import { DashboardPage } from './pages/DashboardPage';
 
-const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
 const ServerDetailPage = lazy(() => import('./pages/ServerDetailPage').then((m) => ({ default: m.ServerDetailPage })));
 const UpdatesPage = lazy(() => import('./pages/UpdatesPage').then((m) => ({ default: m.UpdatesPage })));
 const NodesPage = lazy(() => import('./pages/NodesPage').then((m) => ({ default: m.NodesPage })));
@@ -569,7 +569,7 @@ export function App() {
               void loadSettings();
               void loadFiring();
             }}
-            version={auth.version || '1.0.0'}
+            version={auth.version || '1.0.1'}
           />
         )}
       </Suspense>

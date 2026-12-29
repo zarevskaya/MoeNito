@@ -18,11 +18,18 @@ type ConnectionEvent struct {
 }
 
 type ConnEventRepo struct {
-	db *sql.DB
+	db     *sql.DB
+	readDB *sql.DB
 }
 
 func NewConnEventRepo(db *sql.DB) *ConnEventRepo {
-	return &ConnEventRepo{db: db}
+	return &ConnEventRepo{db: db, readDB: db}
+}
+
+func (r *ConnEventRepo) SetReadDB(rd *sql.DB) {
+	if rd != nil {
+		r.readDB = rd
+	}
 }
 
 func (r *ConnEventRepo) Insert(ctx context.Context, ev ConnectionEvent) error {
@@ -39,7 +46,7 @@ func (r *ConnEventRepo) ListByAgent(ctx context.Context, agentID string, limit i
 	if limit <= 0 || limit > 1000 {
 		limit = 300
 	}
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := r.readDB.QueryContext(ctx, `
 		SELECT id, agent_id, event_type, level, reason_code, reason_text, raw_error, duration_sec, created_at
 		FROM agent_connection_events
 		WHERE agent_id = ?
@@ -77,7 +84,7 @@ type DowntimeInterval struct {
 
 // ListDowntimesSince retourne les intervalles d'indisponibilité (start, end) par agent depuis cutoff.
 func (r *ConnEventRepo) ListDowntimesSince(ctx context.Context, cutoff int64) (map[string][]DowntimeInterval, error) {
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := r.readDB.QueryContext(ctx, `
 		SELECT agent_id, duration_sec, created_at
 		FROM agent_connection_events
 		WHERE event_type = 'connected' AND duration_sec > 0 AND created_at >= ?`, cutoff)
