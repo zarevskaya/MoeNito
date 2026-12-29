@@ -293,6 +293,18 @@ export interface AlertEvent {
   resolved_at?: number;
 }
 
+export interface AlertEventCounts {
+  total: number;
+  firing: number;
+  resolved: number;
+}
+
+export interface AlertEventsResponse {
+  events: AlertEvent[];
+  total: number;
+  counts: AlertEventCounts;
+}
+
 export interface NotificationChannel {
   id: string;
   kind: 'log' | 'gotify' | 'ntfy' | 'discord' | 'telegram' | 'webhook';
@@ -394,9 +406,24 @@ export const api = {
 
   listRules: () => req<{ rules: AlertRule[] }>('GET', '/api/v1/alerts/rules'),
   createRule: (payload: Omit<AlertRule, 'id' | 'enabled' | 'created_at'>) => req<AlertRule>('POST', '/api/v1/alerts/rules', payload),
+  updateRule: (id: string, payload: Omit<AlertRule, 'id' | 'created_at'>) =>
+    req<AlertRule>('PUT', `/api/v1/alerts/rules/${encodeURIComponent(id)}`, payload),
   toggleRule: (id: string, enabled: boolean) => req('PATCH', `/api/v1/alerts/rules/${encodeURIComponent(id)}`, { enabled }),
   deleteRule: (id: string) => req('DELETE', `/api/v1/alerts/rules/${encodeURIComponent(id)}`),
-  listAlertEvents: () => req<{ events: AlertEvent[] }>('GET', '/api/v1/alerts/events?limit=100'),
+  listAlertEvents: (opts?: { state?: string; agent_id?: string; metric?: string; q?: string; limit?: number; offset?: number }) => {
+    const params = new URLSearchParams();
+    params.set('limit', String(opts?.limit ?? 50));
+    if (opts?.offset) params.set('offset', String(opts.offset));
+    if (opts?.state) params.set('state', opts.state);
+    if (opts?.agent_id) params.set('agent_id', opts.agent_id);
+    if (opts?.metric) params.set('metric', opts.metric);
+    if (opts?.q) params.set('q', opts.q);
+    return req<AlertEventsResponse>('GET', `/api/v1/alerts/events?${params.toString()}`);
+  },
+  resolveAlertEvent: (id: number) => req<{ ok: boolean; resolved: boolean }>('POST', `/api/v1/alerts/events/${id}/resolve`),
+  deleteAlertEvent: (id: number) => req<{ ok: boolean; deleted: boolean }>('DELETE', `/api/v1/alerts/events/${id}`),
+  purgeAlertEvents: (scope: 'resolved' | 'all') =>
+    req<{ ok: boolean; deleted: number }>('DELETE', `/api/v1/alerts/events?scope=${encodeURIComponent(scope)}`),
 
   getSettings: () => req<{ settings: Record<string, unknown>; channels: NotificationChannel[]; retention: { raw_hours: number; '5m_days': number; '1h_days': number } }>('GET', '/api/v1/settings'),
   updateSettings: (patch: Record<string, unknown>) => req<{ ok: boolean }>('PUT', '/api/v1/settings', patch),

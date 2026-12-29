@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import { Bell, Plus, Trash2, X } from 'lucide-react';
-import { api, type Agent, type AlertEvent, type AlertRule } from '../lib/api';
-import { fmtAgo } from '../lib/format';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Bell, Check, CheckCircle2, ChevronDown, Clock, Filter, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { api, type Agent, type AlertEvent, type AlertEventCounts, type AlertRule } from '../lib/api';
+import { fmtAgo, fmtDateTime, fmtDuration } from '../lib/format';
 import { Badge, Button, Card, Input, Select } from '../components/ui/Primitives';
 
 const METRICS: Record<AlertRule['metric'], string> = {
@@ -17,40 +17,122 @@ const METRICS: Record<AlertRule['metric'], string> = {
   fail2ban_down: 'Fail2ban inactif ou absent',
 };
 
+const OPERATORS: Record<AlertRule['operator'], string> = {
+  gt: '>',
+  gte: '≥',
+  lt: '<',
+  lte: '≤',
+};
+
 const BINARY_METRICS = new Set<AlertRule['metric']>(['offline', 'os_reboot_required', 'fail2ban_down']);
+const FIXED_GT_METRICS = new Set<AlertRule['metric']>(['docker_unhealthy', 'os_security_updates']);
+const PAGE_SIZE = 50;
+
+function defaultThresholdFor(m: AlertRule['metric']): string {
+  if (m === 'temp_max') return '80';
+  if (m === 'docker_unhealthy' || m === 'os_security_updates') return '0';
+  if (m === 'cpu_pct' || m === 'mem_pct') return '90';
+  if (m === 'disk_used_pct') return '85';
+  if (m === 'load_1') return '4';
+  return '0';
+}
+
+interface RuleDraft {
+  agentId: string;
+  metric: AlertRule['metric'];
+  operator: AlertRule['operator'];
+  threshold: string;
+  forSec: string;
+  enabled: boolean;
+}
 
 export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: () => void }) {
   const [rules, setRules] = useState<AlertRule[]>([]);
   const [events, setEvents] = useState<AlertEvent[]>([]);
+  const [totalEvents, setTotalEvents] = useState(0);
+  const [counts, setCounts] = useState<AlertEventCounts>({ total: 0, firing: 0, resolved: 0 });
+  const [loadingEvents, setLoadingEvents] = useState(false);
+
+  // Formulaire de création
   const [agentId, setAgentId] = useState('');
   const [metric, setMetric] = useState<AlertRule['metric']>('cpu_pct');
+  const [operator, setOperator] = useState<AlertRule['operator']>('gt');
   const [threshold, setThreshold] = useState('90');
   const [forSec, setForSec] = useState('300');
+
+  // Édition inline d'une règle
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<RuleDraft | null>(null);
+  const [confirmDeleteRuleId, setConfirmDeleteRuleId] = useState<string | null>(null);
+
+  // Filtres historique
+  const [stateFilter, setStateFilter] = useState<'' | 'firing' | 'resolved'>('');
+  const [agentFilter, setAgentFilter] = useState('');
+  const [metricFilter, setMetricFilter] = useState('');
+  const [queryFilter, setQueryFilter] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [confirmPurge, setConfirmPurge] = useState<'resolved' | 'all' | null>(null);
+
   const [error, setError] = useState('');
 
-  const load = async () => {
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(queryFilter.trim()), 250);
+    return () => clearTimeout(t);
+  }, [queryFilter]);
+
+  const loadRules = useCallback(async () => {
+    const r = await api.listRules();
+    setRules(r.rules || []);
+  }, []);
+
+  const loadEvents = useCallback(
+    async (offset = 0, append = false) => {
+      setLoadingEvents(true);
+      try {
+        const res = await api.listAlertEvents({
+          state: stateFilter || undefined,
+          agent_id: agentFilter || undefined,
+          metric: metricFilter || undefined,
+          q: debouncedQuery || undefined,
+          limit: PAGE_SIZE,
+          offset,
+        });
+        setEvents((prev) => (append ? [...prev, ...(res.events || [])] : res.events || []));
+        setTotalEvents(res.total ?? (res.events || []).length);
+        if (res.counts) setCounts(res.counts);
+      } finally {
+        setLoadingEvents(false);
+      }
+    },
+    [stateFilter, agentFilter, metricFilter, debouncedQuery],
+  );
+
+  const loadAll = useCallback(async () => {
     try {
       setError('');
-      const [r, e] = await Promise.all([api.listRules(), api.listAlertEvents()]);
-      setRules(r.rules || []);
-      setEvents(e.events || []);
+      await Promise.all([loadRules(), loadEvents(0, false)]);
       onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible de charger les alertes');
     }
-  };
+  }, [loadRules, loadEvents, onRefresh]);
 
   useEffect(() => {
-    load();
-  }, []);
+    void loadRules().catch((err) => setError(err instanceof Error ? err.message : 'Impossible de charger les règles'));
+  }, [loadRules]);
+
+  useEffect(() => {
+    void loadEvents(0, false).catch((err) =>
+      setError(err instanceof Error ? err.message : 'Impossible de charger l’historique'),
+    );
+  }, [loadEvents]);
 
   const onMetricChange = (next: AlertRule['metric']) => {
     setMetric(next);
-    if (next === 'temp_max') setThreshold('80');
-    else if (next === 'docker_unhealthy' || next === 'os_security_updates') setThreshold('0');
-    else if (next === 'cpu_pct' || next === 'mem_pct') setThreshold('90');
-    else if (next === 'disk_used_pct') setThreshold('85');
-    else if (next === 'load_1') setThreshold('4');
+    setThreshold(defaultThresholdFor(next));
+    if (BINARY_METRICS.has(next) || FIXED_GT_METRICS.has(next)) {
+      setOperator('gt');
+    }
   };
 
   const create = async (e: React.FormEvent) => {
@@ -60,13 +142,52 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
       await api.createRule({
         agent_id: agentId || null,
         metric,
-        operator: 'gt',
+        operator: BINARY_METRICS.has(metric) || FIXED_GT_METRICS.has(metric) ? 'gt' : operator,
         threshold: BINARY_METRICS.has(metric) ? 0 : Number(threshold) || 0,
-        for_seconds: Number(forSec) || 60,
+        for_seconds: Math.max(0, Number(forSec) || 0),
       });
-      await load();
+      await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible de créer la règle');
+    }
+  };
+
+  const startEdit = (ru: AlertRule) => {
+    setConfirmDeleteRuleId(null);
+    setEditingId(ru.id);
+    setEditDraft({
+      agentId: ru.agent_id || '',
+      metric: ru.metric,
+      operator: ru.operator || 'gt',
+      threshold: String(ru.threshold ?? 0),
+      forSec: String(ru.for_seconds ?? 60),
+      enabled: ru.enabled,
+    });
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditDraft(null);
+  };
+
+  const saveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingId || !editDraft) return;
+    setError('');
+    try {
+      await api.updateRule(editingId, {
+        agent_id: editDraft.agentId || null,
+        metric: editDraft.metric,
+        operator: BINARY_METRICS.has(editDraft.metric) || FIXED_GT_METRICS.has(editDraft.metric) ? 'gt' : editDraft.operator,
+        threshold: BINARY_METRICS.has(editDraft.metric) ? 0 : Number(editDraft.threshold) || 0,
+        for_seconds: Math.max(0, Number(editDraft.forSec) || 0),
+        enabled: editDraft.enabled,
+      });
+      setEditingId(null);
+      setEditDraft(null);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de mettre à jour la règle');
     }
   };
 
@@ -74,7 +195,7 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
     setError('');
     try {
       await api.toggleRule(ru.id, !ru.enabled);
-      await load();
+      await loadRules();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible de modifier la règle');
     }
@@ -84,17 +205,57 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
     setError('');
     try {
       await api.deleteRule(ru.id);
-      await load();
+      setConfirmDeleteRuleId(null);
+      if (editingId === ru.id) cancelEdit();
+      await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible de supprimer la règle');
     }
   };
 
+  const resolveEvent = async (ev: AlertEvent) => {
+    setError('');
+    try {
+      await api.resolveAlertEvent(ev.id);
+      await loadEvents(0, false);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de résoudre l’alerte');
+    }
+  };
+
+  const deleteEvent = async (ev: AlertEvent) => {
+    setError('');
+    try {
+      await api.deleteAlertEvent(ev.id);
+      await loadEvents(0, false);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de supprimer l’événement');
+    }
+  };
+
+  const purgeEvents = async (scope: 'resolved' | 'all') => {
+    setError('');
+    try {
+      await api.purgeAlertEvents(scope);
+      setConfirmPurge(null);
+      await loadEvents(0, false);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de purger l’historique');
+    }
+  };
+
+  const hasActiveFilters = Boolean(stateFilter || agentFilter || metricFilter || queryFilter);
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Alertes & Seuils</h1>
-        <p className="text-sm text-zinc-500 mt-0.5">Définissez vos seuils de surveillance et consultez l’historique des déclenchements.</p>
+        <p className="text-sm text-zinc-500 mt-0.5">
+          Définissez et ajustez vos seuils de surveillance, puis suivez et gérez l’historique des déclenchements.
+        </p>
       </div>
 
       {error && (
@@ -106,36 +267,66 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
         </div>
       )}
 
+      {/* Création d'une règle */}
       <Card className="p-4">
-        <form onSubmit={create} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+        <form onSubmit={create} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
           <div>
             <label className="block text-xs text-zinc-500 mb-1">Serveur</label>
             <Select className="w-full" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
               <option value="">Tous les serveurs</option>
-              {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
             </Select>
           </div>
           <div>
             <label className="block text-xs text-zinc-500 mb-1">Métrique</label>
             <Select className="w-full" value={metric} onChange={(e) => onMetricChange(e.target.value as AlertRule['metric'])}>
-              {Object.entries(METRICS).map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
+              {Object.entries(METRICS).map(([k, lbl]) => (
+                <option key={k} value={k}>
+                  {lbl}
+                </option>
+              ))}
             </Select>
           </div>
           <div>
-            <label className="block text-xs text-zinc-500 mb-1">Seuil (&gt;)</label>
-            <Input type="number" step="0.1" disabled={BINARY_METRICS.has(metric)} value={threshold} onChange={(e) => setThreshold(e.target.value)} />
+            <label className="block text-xs text-zinc-500 mb-1">Condition</label>
+            <Select
+              className="w-full"
+              disabled={BINARY_METRICS.has(metric) || FIXED_GT_METRICS.has(metric)}
+              value={BINARY_METRICS.has(metric) || FIXED_GT_METRICS.has(metric) ? 'gt' : operator}
+              onChange={(e) => setOperator(e.target.value as AlertRule['operator'])}
+            >
+              <option value="gt">&gt; Supérieur à</option>
+              <option value="gte">≥ Supérieur ou égal</option>
+              <option value="lt">&lt; Inférieur à</option>
+              <option value="lte">≤ Inférieur ou égal</option>
+            </Select>
+          </div>
+          <div>
+            <label className="block text-xs text-zinc-500 mb-1">Seuil</label>
+            <Input
+              type="number"
+              step="0.1"
+              disabled={BINARY_METRICS.has(metric)}
+              value={threshold}
+              onChange={(e) => setThreshold(e.target.value)}
+            />
           </div>
           <div>
             <label className="block text-xs text-zinc-500 mb-1">Pendant (secondes)</label>
-            <Input type="number" min="0" value={forSec} onChange={(e) => setForSec(e.target.value)} />
+            <Input type="number" min="0" max="86400" value={forSec} onChange={(e) => setForSec(e.target.value)} />
           </div>
           <Button type="submit" variant="primary" className="w-full">
             <Plus className="h-4 w-4" />
-            Ajouter la règle
+            Ajouter
           </Button>
         </form>
       </Card>
 
+      {/* Règles configurées */}
       <Card className="divide-y divide-zinc-200/70 dark:divide-zinc-800">
         <div className="p-4 font-semibold text-sm flex items-center gap-2">
           <Bell className="h-4 w-4 text-violet-500" />
@@ -145,30 +336,140 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
           <p className="p-6 text-center text-xs text-zinc-500">Aucune règle configurée.</p>
         ) : (
           rules.map((ru) => {
-            const target = ru.agent_id ? (agents.find((a) => a.id === ru.agent_id)?.name || ru.agent_id) : 'Tous les serveurs';
+            const target = ru.agent_id ? agents.find((a) => a.id === ru.agent_id)?.name || ru.agent_id : 'Tous les serveurs';
+            const isEditing = editingId === ru.id && editDraft !== null;
+            const isConfirmingDelete = confirmDeleteRuleId === ru.id;
+
+            if (isEditing && editDraft) {
+              const editIsBinary = BINARY_METRICS.has(editDraft.metric);
+              const editFixedGt = editIsBinary || FIXED_GT_METRICS.has(editDraft.metric);
+              return (
+                <form key={ru.id} onSubmit={saveEdit} className="p-4 bg-zinc-50/70 dark:bg-zinc-900/50 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-zinc-500 mb-1">Serveur</label>
+                      <Select
+                        className="w-full"
+                        value={editDraft.agentId}
+                        onChange={(e) => setEditDraft({ ...editDraft, agentId: e.target.value })}
+                      >
+                        <option value="">Tous les serveurs</option>
+                        {agents.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-zinc-500 mb-1">Métrique</label>
+                      <Select
+                        className="w-full"
+                        value={editDraft.metric}
+                        onChange={(e) => {
+                          const next = e.target.value as AlertRule['metric'];
+                          setEditDraft({
+                            ...editDraft,
+                            metric: next,
+                            threshold: defaultThresholdFor(next),
+                            operator: BINARY_METRICS.has(next) || FIXED_GT_METRICS.has(next) ? 'gt' : editDraft.operator,
+                          });
+                        }}
+                      >
+                        {Object.entries(METRICS).map(([k, lbl]) => (
+                          <option key={k} value={k}>
+                            {lbl}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-zinc-500 mb-1">Condition</label>
+                      <Select
+                        className="w-full"
+                        disabled={editFixedGt}
+                        value={editFixedGt ? 'gt' : editDraft.operator}
+                        onChange={(e) => setEditDraft({ ...editDraft, operator: e.target.value as AlertRule['operator'] })}
+                      >
+                        <option value="gt">&gt; Supérieur à</option>
+                        <option value="gte">≥ Supérieur ou égal</option>
+                        <option value="lt">&lt; Inférieur à</option>
+                        <option value="lte">≤ Inférieur ou égal</option>
+                      </Select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-zinc-500 mb-1">Seuil</label>
+                      <Input
+                        type="number"
+                        step="0.1"
+                        disabled={editIsBinary}
+                        value={editDraft.threshold}
+                        onChange={(e) => setEditDraft({ ...editDraft, threshold: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-zinc-500 mb-1">Pendant (secondes)</label>
+                      <Input
+                        type="number"
+                        min="0"
+                        max="86400"
+                        value={editDraft.forSec}
+                        onChange={(e) => setEditDraft({ ...editDraft, forSec: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <Button type="button" size="sm" variant="ghost" onClick={cancelEdit}>
+                      <X className="h-3.5 w-3.5" />
+                      Annuler
+                    </Button>
+                    <Button type="submit" size="sm" variant="primary">
+                      <Check className="h-3.5 w-3.5" />
+                      Enregistrer
+                    </Button>
+                  </div>
+                </form>
+              );
+            }
+
             return (
               <div key={ru.id} className="p-4 flex flex-wrap items-center justify-between gap-2 text-sm">
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className={`flex items-center gap-2 flex-wrap ${ru.enabled ? '' : 'opacity-60'}`}>
                   <Badge tone="accent">{target}</Badge>
                   <span className="font-medium">{METRICS[ru.metric] || ru.metric}</span>
-                  {!BINARY_METRICS.has(ru.metric) && <span className="font-mono text-xs text-zinc-500">&gt; {ru.threshold}</span>}
-                  <span className="text-xs text-zinc-500">pendant {ru.for_seconds}s</span>
+                  {!BINARY_METRICS.has(ru.metric) && (
+                    <span className="font-mono text-xs text-zinc-500">
+                      {OPERATORS[ru.operator] || '>'} {ru.threshold}
+                    </span>
+                  )}
+                  <span className="text-xs text-zinc-500">pendant {fmtDuration(ru.for_seconds)}</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant={ru.enabled ? 'default' : 'ghost'}
-                    onClick={() => void toggleRule(ru)}
-                  >
+                  <Button size="sm" variant={ru.enabled ? 'default' : 'ghost'} onClick={() => void toggleRule(ru)}>
                     {ru.enabled ? 'Active' : 'En pause'}
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    onClick={() => void removeRule(ru)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
+                  <Button size="sm" variant="ghost" title="Modifier la règle" onClick={() => startEdit(ru)}>
+                    <Pencil className="h-3.5 w-3.5" />
                   </Button>
+                  {isConfirmingDelete ? (
+                    <div className="flex items-center gap-1">
+                      <Button size="sm" variant="danger" onClick={() => void removeRule(ru)}>
+                        Confirmer
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setConfirmDeleteRuleId(null)}>
+                        <X className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      title="Supprimer la règle"
+                      onClick={() => setConfirmDeleteRuleId(ru.id)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
                 </div>
               </div>
             );
@@ -176,25 +477,198 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
         )}
       </Card>
 
+      {/* Historique des alertes */}
       <Card className="divide-y divide-zinc-200/70 dark:divide-zinc-800">
-        <div className="p-4 font-semibold text-sm">Historique des alertes ({events.length})</div>
-        {events.length === 0 ? (
-          <p className="p-6 text-center text-xs text-zinc-500">Aucun événement enregistré.</p>
-        ) : (
-          events.map((ev) => (
-            <div key={ev.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="space-y-0.5 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <Badge tone={ev.state === 'firing' ? (ev.severity === 'critical' ? 'err' : 'warn') : 'ok'}>
-                    {ev.state === 'firing' ? 'En cours' : 'Résolue'}
-                  </Badge>
-                  <span className="font-medium text-sm">{ev.agent_name}</span>
-                </div>
-                <p className="text-xs text-zinc-500">{ev.message}</p>
-              </div>
-              <span className="text-xs text-zinc-500 shrink-0">{fmtAgo(ev.triggered_at)}</span>
+        <div className="p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-semibold text-sm">Historique des alertes</span>
+              <Badge tone={counts.firing > 0 ? 'err' : 'neutral'}>{counts.firing} en cours</Badge>
+              <Badge tone="ok">{counts.resolved} résolue{counts.resolved > 1 ? 's' : ''}</Badge>
             </div>
-          ))
+
+            {counts.total > 0 && (
+              <div className="flex items-center gap-2 flex-wrap">
+                {confirmPurge ? (
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="text-zinc-500">
+                      {confirmPurge === 'all' ? 'Vider tout l’historique ?' : 'Supprimer toutes les résolues ?'}
+                    </span>
+                    <Button size="sm" variant="danger" onClick={() => void purgeEvents(confirmPurge)}>
+                      Confirmer
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setConfirmPurge(null)}>
+                      Annuler
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    {counts.resolved > 0 && (
+                      <Button size="sm" variant="ghost" onClick={() => setConfirmPurge('resolved')}>
+                        Nettoyer résolues
+                      </Button>
+                    )}
+                    <Button size="sm" variant="danger" onClick={() => setConfirmPurge('all')}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Tout vider
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Barre de filtres */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-zinc-200 dark:border-zinc-800 p-0.5 text-xs">
+              {(
+                [
+                  ['', 'Toutes'],
+                  ['firing', 'En cours'],
+                  ['resolved', 'Résolues'],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val || 'all'}
+                  type="button"
+                  onClick={() => setStateFilter(val)}
+                  className={`px-2.5 py-1 rounded-md transition ${
+                    stateFilter === val
+                      ? 'bg-violet-600 text-white font-medium'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <Select className="text-xs h-8" value={agentFilter} onChange={(e) => setAgentFilter(e.target.value)}>
+              <option value="">Tous les serveurs</option>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </Select>
+
+            <Select className="text-xs h-8" value={metricFilter} onChange={(e) => setMetricFilter(e.target.value)}>
+              <option value="">Toutes les métriques</option>
+              {Object.entries(METRICS).map(([k, lbl]) => (
+                <option key={k} value={k}>
+                  {lbl}
+                </option>
+              ))}
+            </Select>
+
+            <div className="relative flex-1 min-w-[180px]">
+              <Search className="h-3.5 w-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Input
+                className="pl-8 h-8 text-xs"
+                placeholder="Rechercher un message ou serveur..."
+                value={queryFilter}
+                onChange={(e) => setQueryFilter(e.target.value)}
+              />
+            </div>
+
+            {hasActiveFilters && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setStateFilter('');
+                  setAgentFilter('');
+                  setMetricFilter('');
+                  setQueryFilter('');
+                }}
+              >
+                <Filter className="h-3.5 w-3.5" />
+                Réinitialiser
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {events.length === 0 ? (
+          <p className="p-6 text-center text-xs text-zinc-500">
+            {loadingEvents
+              ? 'Chargement de l’historique...'
+              : hasActiveFilters
+                ? 'Aucun événement ne correspond aux filtres.'
+                : 'Aucun événement enregistré.'}
+          </p>
+        ) : (
+          <>
+            {events.map((ev) => {
+              const durationSec =
+                ev.state === 'resolved' && ev.resolved_at
+                  ? Math.max(0, ev.resolved_at - ev.triggered_at)
+                  : Math.max(0, Math.floor(Date.now() / 1000) - ev.triggered_at);
+              const metricLabel = METRICS[ev.metric as AlertRule['metric']] || ev.metric;
+
+              return (
+                <div key={ev.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Badge tone={ev.state === 'firing' ? (ev.severity === 'critical' ? 'err' : 'warn') : 'ok'}>
+                        {ev.state === 'firing' ? 'En cours' : 'Résolue'}
+                      </Badge>
+                      <span className="font-medium text-sm">{ev.agent_name}</span>
+                      <span className="text-[11px] px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">
+                        {metricLabel}
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-500 break-words">{ev.message}</p>
+                    <div className="flex items-center gap-3 flex-wrap text-[11px] text-zinc-400">
+                      <span title={fmtDateTime(ev.triggered_at)}>
+                        Déclenchée {fmtAgo(ev.triggered_at)} ({fmtDateTime(ev.triggered_at)})
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="h-3 w-3" />
+                        {ev.state === 'resolved' ? `Durée : ${fmtDuration(durationSec)}` : `En cours depuis ${fmtDuration(durationSec)}`}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {ev.state === 'firing' && (
+                      <Button
+                        size="sm"
+                        variant="default"
+                        title="Marquer cette alerte comme résolue"
+                        onClick={() => void resolveEvent(ev)}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Résoudre
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="Supprimer cet événement"
+                      onClick={() => void deleteEvent(ev)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-zinc-500 hover:text-red-500" />
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+
+            {events.length < totalEvents && (
+              <div className="p-3 text-center">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={loadingEvents}
+                  onClick={() => void loadEvents(events.length, true)}
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                  {loadingEvents ? 'Chargement...' : `Voir plus (${totalEvents - events.length} restant${totalEvents - events.length > 1 ? 's' : ''})`}
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </Card>
     </div>

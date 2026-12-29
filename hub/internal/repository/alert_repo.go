@@ -3,9 +3,25 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"strings"
 
 	"moenito/hub/internal/domain"
 )
+
+type AlertEventFilter struct {
+	State   string
+	AgentID string
+	Metric  string
+	Query   string
+	Limit   int
+	Offset  int
+}
+
+type AlertEventCounts struct {
+	Total    int `json:"total"`
+	Firing   int `json:"firing"`
+	Resolved int `json:"resolved"`
+}
 
 type AlertRepo struct{ db *sql.DB }
 
@@ -66,6 +82,42 @@ func (r *AlertRepo) UpsertRule(ctx context.Context, ru domain.AlertRule) error {
 	return err
 }
 
+func (r *AlertRepo) GetRuleByID(ctx context.Context, id string) (*domain.AlertRule, error) {
+	var ru domain.AlertRule
+	var agentID sql.NullString
+	var en int
+	err := r.db.QueryRowContext(ctx,
+		`SELECT id, agent_id, metric, operator, threshold, for_seconds, enabled, created_at, updated_at FROM alert_rules WHERE id=?`,
+		id).Scan(&ru.ID, &agentID, &ru.Metric, &ru.Operator, &ru.Threshold, &ru.ForSeconds, &en, &ru.CreatedAt, &ru.UpdatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if agentID.Valid {
+		v := agentID.String
+		ru.AgentID = &v
+	}
+	ru.Enabled = en == 1
+	return &ru, nil
+}
+
+func (r *AlertRepo) UpdateRule(ctx context.Context, ru domain.AlertRule) (bool, error) {
+	en := 0
+	if ru.Enabled {
+		en = 1
+	}
+	res, err := r.db.ExecContext(ctx,
+		`UPDATE alert_rules SET agent_id=?, metric=?, operator=?, threshold=?, for_seconds=?, enabled=?, updated_at=? WHERE id=?`,
+		ru.AgentID, ru.Metric, ru.Operator, ru.Threshold, ru.ForSeconds, en, ru.UpdatedAt, ru.ID)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
 func (r *AlertRepo) ToggleRule(ctx context.Context, id string, enabled bool, now int64) error {
 	en := 0
 	if enabled {
@@ -109,18 +161,110 @@ func (r *AlertRepo) HasOpenEvent(ctx context.Context, ruleID, agentID string) (b
 	return c > 0, err
 }
 
-func (r *AlertRepo) ListEvents(ctx context.Context, limit int) ([]domain.AlertEvent, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 100
+func (r *AlertRepo) ResolveEventByID(ctx context.Context, id int64, now int64) (bool, error) {
+	res, err := r.db.ExecContext(ctx,
+		`UPDATE alert_events SET state='resolved', resolved_at=? WHERE id=? AND state='firing'`,
+		now, id)
+	if err != nil {
+		return false, err
 	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (r *AlertRepo) DeleteEvent(ctx context.Context, id int64) (bool, error) {
+	res, err := r.db.ExecContext(ctx, `DELETE FROM alert_events WHERE id=?`, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (r *AlertRepo) PurgeEvents(ctx context.Context, onlyResolved bool) (int64, error) {
+	q := `DELETE FROM alert_events`
+	if onlyResolved {
+		q += ` WHERE state='resolved'`
+	}
+	res, err := r.db.ExecContext(ctx, q)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
+func (r *AlertRepo) PurgeResolvedBefore(ctx context.Context, cutoff int64) error {
+	_, err := r.db.ExecContext(ctx,
+		`DELETE FROM alert_events WHERE state='resolved' AND COALESCE(resolved_at, triggered_at) < ?`,
+		cutoff)
+	return err
+}
+
+func (r *AlertRepo) ListEvents(ctx context.Context, limit int) ([]domain.AlertEvent, error) {
+	events, _, _, err := r.ListEventsFiltered(ctx, AlertEventFilter{Limit: limit})
+	return events, err
+}
+
+func (r *AlertRepo) ListEventsFiltered(ctx context.Context, f AlertEventFilter) ([]domain.AlertEvent, int, AlertEventCounts, error) {
+	limit := f.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 50
+	}
+	offset := f.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	var counts AlertEventCounts
+	_ = r.db.QueryRowContext(ctx, `
+		SELECT
+			COUNT(*),
+			COALESCE(SUM(CASE WHEN state='firing' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN state='resolved' THEN 1 ELSE 0 END), 0)
+		FROM alert_events`).Scan(&counts.Total, &counts.Firing, &counts.Resolved)
+
+	var conds []string
+	var args []any
+	if f.State == "firing" || f.State == "resolved" {
+		conds = append(conds, "e.state = ?")
+		args = append(args, f.State)
+	}
+	if s := strings.TrimSpace(f.AgentID); s != "" {
+		conds = append(conds, "e.agent_id = ?")
+		args = append(args, s)
+	}
+	if s := strings.TrimSpace(f.Metric); s != "" {
+		conds = append(conds, "e.metric = ?")
+		args = append(args, s)
+	}
+	if s := strings.TrimSpace(f.Query); s != "" {
+		like := "%" + strings.ToLower(s) + "%"
+		conds = append(conds, "(LOWER(e.message) LIKE ? OR LOWER(COALESCE(a.name, e.agent_id)) LIKE ?)")
+		args = append(args, like, like)
+	}
+
+	where := ""
+	if len(conds) > 0 {
+		where = " WHERE " + strings.Join(conds, " AND ")
+	}
+
+	var filteredTotal int
+	if err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM alert_events e LEFT JOIN agents a ON a.id = e.agent_id`+where,
+		args...).Scan(&filteredTotal); err != nil {
+		return nil, 0, counts, err
+	}
+
+	queryArgs := append(append([]any(nil), args...), limit, offset)
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT e.id, e.rule_id, e.agent_id, COALESCE(a.name, e.agent_id), e.severity, e.state, e.metric, e.value, e.threshold, e.message, e.triggered_at, e.resolved_at
 		FROM alert_events e
-		LEFT JOIN agents a ON a.id = e.agent_id
-		ORDER BY e.triggered_at DESC
-		LIMIT ?`, limit)
+		LEFT JOIN agents a ON a.id = e.agent_id`+where+`
+		ORDER BY e.triggered_at DESC, e.id DESC
+		LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
-		return nil, err
+		return nil, 0, counts, err
 	}
 	defer rows.Close()
 	out := []domain.AlertEvent{}
@@ -129,7 +273,7 @@ func (r *AlertRepo) ListEvents(ctx context.Context, limit int) ([]domain.AlertEv
 		var ruleID sql.NullString
 		var resolved sql.NullInt64
 		if err := rows.Scan(&ev.ID, &ruleID, &ev.AgentID, &ev.AgentName, &ev.Severity, &ev.State, &ev.Metric, &ev.Value, &ev.Threshold, &ev.Message, &ev.TriggeredAt, &resolved); err != nil {
-			return nil, err
+			return nil, 0, counts, err
 		}
 		if ruleID.Valid {
 			v := ruleID.String
@@ -141,5 +285,5 @@ func (r *AlertRepo) ListEvents(ctx context.Context, limit int) ([]domain.AlertEv
 		}
 		out = append(out, ev)
 	}
-	return out, rows.Err()
+	return out, filteredTotal, counts, rows.Err()
 }

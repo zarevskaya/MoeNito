@@ -36,12 +36,12 @@ func NewAlertService(repo *repository.AlertRepo, agents *repository.AgentRepo, b
 	}
 }
 
-func (s *AlertService) CreateRule(ctx context.Context, agentID *string, metric, operator string, threshold float64, forSec int) (*domain.AlertRule, error) {
+func validateRuleParams(metric, operator string, forSec int) (string, int, error) {
 	switch metric {
 	case "cpu_pct", "mem_pct", "disk_used_pct", "load_1", "offline",
 		"temp_max", "docker_unhealthy", "os_security_updates", "os_reboot_required", "fail2ban_down":
 	default:
-		return nil, errors.New("métrique d'alerte non supportée")
+		return "", 0, errors.New("métrique d'alerte non supportée")
 	}
 	switch operator {
 	case "gt", "gte", "lt", "lte":
@@ -50,6 +50,14 @@ func (s *AlertService) CreateRule(ctx context.Context, agentID *string, metric, 
 	}
 	if forSec < 0 || forSec > 86400 {
 		forSec = 120
+	}
+	return operator, forSec, nil
+}
+
+func (s *AlertService) CreateRule(ctx context.Context, agentID *string, metric, operator string, threshold float64, forSec int) (*domain.AlertRule, error) {
+	operator, forSec, err := validateRuleParams(metric, operator, forSec)
+	if err != nil {
+		return nil, err
 	}
 	idBytes := make([]byte, 8)
 	_, _ = rand.Read(idBytes)
@@ -69,6 +77,45 @@ func (s *AlertService) CreateRule(ctx context.Context, agentID *string, metric, 
 		return nil, err
 	}
 	s.invalidateRules()
+	return &ru, nil
+}
+
+func (s *AlertService) UpdateRule(ctx context.Context, id string, agentID *string, metric, operator string, threshold float64, forSec int, enabled *bool) (*domain.AlertRule, error) {
+	existing, err := s.repo.GetRuleByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, errors.New("règle introuvable")
+	}
+	operator, forSec, err = validateRuleParams(metric, operator, forSec)
+	if err != nil {
+		return nil, err
+	}
+	en := existing.Enabled
+	if enabled != nil {
+		en = *enabled
+	}
+	ru := domain.AlertRule{
+		ID:         existing.ID,
+		AgentID:    agentID,
+		Metric:     metric,
+		Operator:   operator,
+		Threshold:  threshold,
+		ForSeconds: forSec,
+		Enabled:    en,
+		CreatedAt:  existing.CreatedAt,
+		UpdatedAt:  time.Now().Unix(),
+	}
+	updated, err := s.repo.UpdateRule(ctx, ru)
+	if err != nil {
+		return nil, err
+	}
+	if !updated {
+		return nil, errors.New("règle introuvable")
+	}
+	s.invalidateRules()
+	s.clearRuleBreach(id)
 	return &ru, nil
 }
 
@@ -149,6 +196,9 @@ func (s *AlertService) ToggleRule(ctx context.Context, id string, enabled bool) 
 		return err
 	}
 	s.invalidateRules()
+	if !enabled {
+		s.clearRuleBreach(id)
+	}
 	return nil
 }
 
@@ -157,6 +207,11 @@ func (s *AlertService) DeleteRule(ctx context.Context, id string) error {
 		return err
 	}
 	s.invalidateRules()
+	s.clearRuleBreach(id)
+	return nil
+}
+
+func (s *AlertService) clearRuleBreach(id string) {
 	s.mu.Lock()
 	prefix := id + ":"
 	for k := range s.breachSince {
@@ -165,7 +220,6 @@ func (s *AlertService) DeleteRule(ctx context.Context, id string) error {
 		}
 	}
 	s.mu.Unlock()
-	return nil
 }
 
 func (s *AlertService) invalidateRules() {
@@ -177,6 +231,26 @@ func (s *AlertService) invalidateRules() {
 
 func (s *AlertService) ListEvents(ctx context.Context, limit int) ([]domain.AlertEvent, error) {
 	return s.repo.ListEvents(ctx, limit)
+}
+
+func (s *AlertService) ListEventsFiltered(ctx context.Context, f repository.AlertEventFilter) ([]domain.AlertEvent, int, repository.AlertEventCounts, error) {
+	return s.repo.ListEventsFiltered(ctx, f)
+}
+
+func (s *AlertService) ResolveEvent(ctx context.Context, id int64) (bool, error) {
+	return s.repo.ResolveEventByID(ctx, id, time.Now().Unix())
+}
+
+func (s *AlertService) DeleteEvent(ctx context.Context, id int64) (bool, error) {
+	return s.repo.DeleteEvent(ctx, id)
+}
+
+func (s *AlertService) PurgeEvents(ctx context.Context, scope string) (int64, error) {
+	return s.repo.PurgeEvents(ctx, scope != "all")
+}
+
+func (s *AlertService) PurgeOldResolvedEvents(ctx context.Context, cutoff int64) error {
+	return s.repo.PurgeResolvedBefore(ctx, cutoff)
 }
 
 // EvaluateMetrics vérifie toutes les règles actives applicables à cet agent.

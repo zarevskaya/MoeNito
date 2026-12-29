@@ -142,3 +142,72 @@ func TestIngestDownsampleAndAlerts(t *testing.T) {
 		t.Fatalf("expected downsampled 5m points, got %d (err=%v)", len(pts), err)
 	}
 }
+
+func TestAlertRuleUpdateAndHistoryManagement(t *testing.T) {
+	_, _, agents, metrics, alerts := setupTestDB(t)
+	state := hubstate.NewRegistry()
+	agentSvc := service.NewAgentService(agents, metrics, state)
+	alertSvc := service.NewAlertService(alerts, agents, nil)
+	ingestSvc := service.NewIngestService(agents, metrics, alertSvc, state, nil)
+	ctx := context.Background()
+
+	created, err := agentSvc.Create(ctx, "Streambox", "wss://hub/ws/agent", "0.9.2")
+	if err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	ag, err := ingestSvc.AuthenticateAgent(ctx, &protocol.HelloPayload{
+		Token:        created.Token,
+		Hostname:     "streambox",
+		OS:           "linux",
+		Arch:         "amd64",
+		CPUCores:     4,
+		MemTotal:     8 << 30,
+		Capabilities: []string{"system"},
+	})
+	if err != nil || ag == nil {
+		t.Fatalf("auth agent: %v", err)
+	}
+
+	ru, err := alertSvc.CreateRule(ctx, nil, "cpu_pct", "gt", 85, 60)
+	if err != nil {
+		t.Fatalf("create rule: %v", err)
+	}
+	agID := ag.ID
+	updated, err := alertSvc.UpdateRule(ctx, ru.ID, &agID, "mem_pct", "gte", 75, 0, nil)
+	if err != nil {
+		t.Fatalf("update rule: %v", err)
+	}
+	if updated.Metric != "mem_pct" || updated.Operator != "gte" || updated.Threshold != 75 || updated.ForSeconds != 0 || updated.AgentID == nil || *updated.AgentID != ag.ID {
+		t.Fatalf("unexpected updated rule: %+v", updated)
+	}
+
+	now := time.Now().Unix()
+	if err := ingestSvc.HandleMetrics(ctx, *ag, now, &protocol.MetricsPayload{
+		System: model.SystemMetrics{CPUPct: 10, MemPct: 82, DiskUsedPct: 30},
+	}); err != nil {
+		t.Fatalf("handle metrics: %v", err)
+	}
+
+	evs, total, counts, err := alertSvc.ListEventsFiltered(ctx, repository.AlertEventFilter{State: "firing", Metric: "mem_pct", Query: "streambox", Limit: 10})
+	if err != nil || len(evs) != 1 || total != 1 || counts.Firing != 1 || counts.Resolved != 0 {
+		t.Fatalf("unexpected filtered events: len=%d total=%d counts=%+v err=%v", len(evs), total, counts, err)
+	}
+
+	resolved, err := alertSvc.ResolveEvent(ctx, evs[0].ID)
+	if err != nil || !resolved {
+		t.Fatalf("manual resolve failed: resolved=%v err=%v", resolved, err)
+	}
+	_, _, counts, _ = alertSvc.ListEventsFiltered(ctx, repository.AlertEventFilter{Limit: 10})
+	if counts.Firing != 0 || counts.Resolved != 1 {
+		t.Fatalf("expected 0 firing / 1 resolved, got %+v", counts)
+	}
+
+	purged, err := alertSvc.PurgeEvents(ctx, "resolved")
+	if err != nil || purged != 1 {
+		t.Fatalf("purge resolved failed: purged=%d err=%v", purged, err)
+	}
+	_, _, counts, _ = alertSvc.ListEventsFiltered(ctx, repository.AlertEventFilter{Limit: 10})
+	if counts.Total != 0 {
+		t.Fatalf("expected 0 events after purge, got %+v", counts)
+	}
+}

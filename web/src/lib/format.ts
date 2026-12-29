@@ -75,3 +75,32 @@ export function fmtAgo(ts: number | undefined | null): string {
   if (diff < 86400) return `il y a ${Math.floor(diff / 3600)} h`;
   return `il y a ${Math.floor(diff / 86400)} j`;
 }
+
+export function fmtDuration(sec: number | undefined | null): string {
+  if (sec === undefined || sec === null || !Number.isFinite(sec) || sec < 0) return '—';
+  const s = Math.floor(sec);
+  if (s < 60) return `${s}s`;
+  if (s < 3600) {
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return rem > 0 ? `${m}m ${rem}s` : `${m} min`;
+  }
+  if (s < 86400) {
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return m > 0 ? `${h}h ${m}m` : `${h} h`;
+  }
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  return h > 0 ? `${d}j ${h}h` : `${d} j`;
+}
+
+export function fmtDateTime(ts: number | undefined | null): string {
+  if (!ts) return '—';
+  return new Date(ts * 1000).toLocaleString('fr-FR', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}

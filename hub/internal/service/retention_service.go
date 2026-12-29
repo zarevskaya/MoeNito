@@ -101,6 +101,9 @@ func (s *RetentionService) RunOnce(ctx context.Context) {
 	if s.osJobs != nil {
 		_ = s.osJobs.PurgeOlderThan(ctx, now-30*86400)
 	}
+	if s.alerts != nil {
+		_ = s.alerts.PurgeOldResolvedEvents(ctx, now-90*86400)
+	}
 	s.RunAutoBackupIfDue(ctx, time.Unix(now, 0))
 }
 

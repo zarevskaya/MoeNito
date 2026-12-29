@@ -87,9 +87,13 @@ func NewRouter(d RouterDeps) http.Handler {
 
 			priv.Get("/alerts/rules", d.AlertH.ListRules)
 			priv.Post("/alerts/rules", d.AlertH.CreateRule)
+			priv.Put("/alerts/rules/{id}", d.AlertH.UpdateRule)
 			priv.Patch("/alerts/rules/{id}", d.AlertH.ToggleRule)
 			priv.Delete("/alerts/rules/{id}", d.AlertH.DeleteRule)
 			priv.Get("/alerts/events", d.AlertH.ListEvents)
+			priv.Post("/alerts/events/{id}/resolve", d.AlertH.ResolveEvent)
+			priv.Delete("/alerts/events/{id}", d.AlertH.DeleteEvent)
+			priv.Delete("/alerts/events", d.AlertH.PurgeEvents)
 
 			priv.Get("/settings", d.SettingsH.Get)
 			priv.Put("/settings", d.SettingsH.Update)
