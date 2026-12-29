@@ -20,12 +20,17 @@ import (
 )
 
 type ProbeService struct {
-	repo *repository.ProbeRepo
-	bus  *EventBus
-	log  *slog.Logger
+	repo   *repository.ProbeRepo
+	bus    *EventBus
+	alerts *AlertService
+	log    *slog.Logger
 
 	mu          sync.Mutex
 	tlsWarnedAt map[string]int64 // probeID -> unix ts du dernier avertissement SSL
+}
+
+func (s *ProbeService) SetAlerts(a *AlertService) {
+	s.alerts = a
 }
 
 func NewProbeService(repo *repository.ProbeRepo, bus *EventBus, log *slog.Logger) *ProbeService {
@@ -275,8 +280,13 @@ func (s *ProbeService) CheckOne(ctx context.Context, p domain.HTTPProbe) (bool, 
 		return up, recErr
 	}
 
+	var handledDown, handledTLS bool
+	if s.alerts != nil {
+		handledDown, handledTLS = s.alerts.EvaluateProbeCheck(ctx, p, up, code, latencyMs, errMsg, tlsExpiryAt, now)
+	}
+
 	if s.bus != nil {
-		if !up && p.LastStatus != "down" {
+		if !handledDown && !up && p.LastStatus != "down" {
 			s.bus.Publish(domain.Event{
 				Type:      domain.EventAlertTriggered,
 				Severity:  "critical",
@@ -286,7 +296,7 @@ func (s *ProbeService) CheckOne(ctx context.Context, p domain.HTTPProbe) (bool, 
 				Message:   fmt.Sprintf("%s est inaccessible : %s", p.URL, errMsg),
 				Timestamp: now,
 			})
-		} else if up && p.LastStatus == "down" {
+		} else if !handledDown && up && p.LastStatus == "down" {
 			s.bus.Publish(domain.Event{
 				Type:      domain.EventAlertResolved,
 				Severity:  "info",
@@ -298,8 +308,8 @@ func (s *ProbeService) CheckOne(ctx context.Context, p domain.HTTPProbe) (bool, 
 			})
 		}
 
-		// Alerte expiration certificat TLS (au plus 1 fois / 24h)
-		if up && tlsExpiryAt > 0 && p.TLSWarnDays > 0 {
+		// Alerte expiration certificat TLS par défaut (au plus 1 fois / 24h) si aucune règle probe_tls_expiry n'est définie
+		if !handledTLS && up && tlsExpiryAt > 0 && p.TLSWarnDays > 0 {
 			daysLeft := int((tlsExpiryAt - now) / 86400)
 			if daysLeft <= p.TLSWarnDays {
 				s.mu.Lock()

@@ -569,7 +569,7 @@ export function App() {
               void loadSettings();
               void loadFiring();
             }}
-            version={auth.version || '1.0.1'}
+            version={auth.version || '1.0.3'}
           />
         )}
       </Suspense>

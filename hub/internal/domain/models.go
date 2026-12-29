@@ -73,9 +73,10 @@ type MetricPoint struct {
 
 type AlertRule struct {
 	ID         string  `json:"id"`
-	AgentID    *string `json:"agent_id"` // nil = règle globale (ou ciblée par tag)
+	AgentID    *string `json:"agent_id"` // nil = règle globale (ou ciblée par tag / sonde)
+	ProbeID    *string `json:"probe_id,omitempty"`
 	TargetTag  string  `json:"target_tag,omitempty"`
-	Metric     string  `json:"metric"`   // cpu_pct | mem_pct | disk_used_pct | load_1 | offline | ...
+	Metric     string  `json:"metric"`   // cpu_pct | mem_pct | disk_used_pct | load_1 | offline | ... | probe_down | probe_latency_ms | probe_tls_expiry
 	Operator   string  `json:"operator"` // gt | gte | lt | lte
 	Threshold  float64 `json:"threshold"`
 	ForSeconds int     `json:"for_seconds"`
@@ -88,7 +89,8 @@ type AlertRule struct {
 type AlertEvent struct {
 	ID          int64   `json:"id"`
 	RuleID      *string `json:"rule_id,omitempty"`
-	AgentID     string  `json:"agent_id"`
+	AgentID     string  `json:"agent_id,omitempty"`
+	ProbeID     *string `json:"probe_id,omitempty"`
 	AgentName   string  `json:"agent_name,omitempty"`
 	Severity    string  `json:"severity"` // info | warning | critical
 	State       string  `json:"state"`    // firing | resolved

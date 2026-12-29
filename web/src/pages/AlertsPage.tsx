@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Bell, Check, CheckCircle2, ChevronDown, Clock, Filter, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
-import { api, type Agent, type AlertEvent, type AlertEventCounts, type AlertRule } from '../lib/api';
+import { api, type Agent, type AlertEvent, type AlertEventCounts, type AlertRule, type HTTPProbe } from '../lib/api';
 import { fmtAgo, fmtDateTime, fmtDuration } from '../lib/format';
 import { Badge, Button, Card, Input, Select } from '../components/ui/Primitives';
 
-const METRICS: Record<AlertRule['metric'], string> = {
+const SERVER_METRICS: Record<string, string> = {
   cpu_pct: 'CPU (%)',
   mem_pct: 'RAM (%)',
   disk_used_pct: 'Disque (%)',
@@ -17,6 +17,17 @@ const METRICS: Record<AlertRule['metric'], string> = {
   fail2ban_down: 'Fail2ban inactif ou absent',
 };
 
+const PROBE_METRICS: Record<string, string> = {
+  probe_down: 'Sonde HTTP indisponible (Down)',
+  probe_latency_ms: 'Latence sonde HTTP (ms)',
+  probe_tls_expiry: 'Expiration certificat SSL (jours)',
+};
+
+const METRICS: Record<AlertRule['metric'], string> = {
+  ...SERVER_METRICS,
+  ...PROBE_METRICS,
+} as Record<AlertRule['metric'], string>;
+
 const OPERATORS: Record<AlertRule['operator'], string> = {
   gt: '>',
   gte: '≥',
@@ -24,9 +35,18 @@ const OPERATORS: Record<AlertRule['operator'], string> = {
   lte: '≤',
 };
 
-const BINARY_METRICS = new Set<AlertRule['metric']>(['offline', 'os_reboot_required', 'fail2ban_down']);
+const BINARY_METRICS = new Set<AlertRule['metric']>(['offline', 'os_reboot_required', 'fail2ban_down', 'probe_down']);
 const FIXED_GT_METRICS = new Set<AlertRule['metric']>(['docker_unhealthy', 'os_security_updates']);
+const PROBE_METRIC_SET = new Set<AlertRule['metric']>(['probe_down', 'probe_latency_ms', 'probe_tls_expiry']);
 const PAGE_SIZE = 50;
+
+function isProbeTarget(target: string): boolean {
+  return target === 'probes:all' || target.startsWith('probe:');
+}
+
+function isProbeMetric(m: AlertRule['metric']): boolean {
+  return PROBE_METRIC_SET.has(m);
+}
 
 function defaultThresholdFor(m: AlertRule['metric']): string {
   if (m === 'temp_max') return '80';
@@ -34,11 +54,13 @@ function defaultThresholdFor(m: AlertRule['metric']): string {
   if (m === 'cpu_pct' || m === 'mem_pct') return '90';
   if (m === 'disk_used_pct') return '85';
   if (m === 'load_1') return '4';
+  if (m === 'probe_latency_ms') return '1000';
+  if (m === 'probe_tls_expiry') return '14';
   return '0';
 }
 
 interface RuleDraft {
-  target: string; // "" = Tous | "tag:<name>" | "<agent_id>"
+  target: string; // "" = Tous | "tag:<name>" | "<agent_id>" | "probes:all" | "probe:<id>"
   metric: AlertRule['metric'];
   operator: AlertRule['operator'];
   threshold: string;
@@ -47,14 +69,23 @@ interface RuleDraft {
   enabled: boolean;
 }
 
-function parseRuleTarget(target: string): { agent_id: string | null; target_tag: string } {
-  if (target.startsWith('tag:')) {
-    return { agent_id: null, target_tag: target.slice(4) };
+function parseRuleTarget(target: string): { agent_id: string | null; probe_id: string | null; target_tag: string } {
+  if (target === 'probes:all') {
+    return { agent_id: null, probe_id: null, target_tag: '' };
   }
-  return { agent_id: target || null, target_tag: '' };
+  if (target.startsWith('probe:')) {
+    return { agent_id: null, probe_id: target.slice(6), target_tag: '' };
+  }
+  if (target.startsWith('tag:')) {
+    return { agent_id: null, probe_id: null, target_tag: target.slice(4) };
+  }
+  return { agent_id: target || null, probe_id: null, target_tag: '' };
 }
 
 function ruleToTabKey(ru: AlertRule): string {
+  if (isProbeMetric(ru.metric)) {
+    return ru.probe_id ? `probe:${ru.probe_id}` : 'probes:all';
+  }
   if (ru.agent_id) return ru.agent_id;
   if (ru.target_tag) return `tag:${ru.target_tag}`;
   return 'all';
@@ -62,6 +93,7 @@ function ruleToTabKey(ru: AlertRule): string {
 
 export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: () => void }) {
   const [rules, setRules] = useState<AlertRule[]>([]);
+  const [probes, setProbes] = useState<HTTPProbe[]>([]);
   const [events, setEvents] = useState<AlertEvent[]>([]);
   const [totalEvents, setTotalEvents] = useState(0);
   const [counts, setCounts] = useState<AlertEventCounts>({ total: 0, firing: 0, resolved: 0 });
@@ -97,8 +129,9 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
   }, [queryFilter]);
 
   const loadRules = useCallback(async () => {
-    const r = await api.listRules();
+    const [r, p] = await Promise.all([api.listRules(), api.listProbes().catch(() => ({ probes: [] }))]);
     setRules(r.rules || []);
+    setProbes(p.probes || []);
   }, []);
 
   const loadEvents = useCallback(
@@ -154,12 +187,25 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'fr', { sensitivity: 'base' }));
   }, [agents, rules]);
 
-  const globalRules = useMemo(() => rules.filter((ru) => !ru.agent_id && !ru.target_tag), [rules]);
+  const globalRules = useMemo(() => rules.filter((ru) => !isProbeMetric(ru.metric) && !ru.agent_id && !ru.target_tag), [rules]);
 
   const serverTabs = useMemo(() => {
-    const countsByKey = new Map<string, { id: string; name: string; count: number; isTag: boolean }>();
+    const countsByKey = new Map<string, { id: string; name: string; count: number; order: number }>();
     for (const ru of rules) {
-      if (ru.agent_id) {
+      if (isProbeMetric(ru.metric)) {
+        const k = ru.probe_id ? `probe:${ru.probe_id}` : 'probes:all';
+        const cur = countsByKey.get(k);
+        if (cur) cur.count++;
+        else {
+          const pName = ru.probe_id ? probes.find((p) => p.id === ru.probe_id)?.name || ru.probe_id : '';
+          countsByKey.set(k, {
+            id: k,
+            name: ru.probe_id ? `Sonde : ${pName}` : 'Toutes les sondes',
+            count: 1,
+            order: ru.probe_id ? 3 : 2,
+          });
+        }
+      } else if (ru.agent_id) {
         const cur = countsByKey.get(ru.agent_id);
         if (cur) cur.count++;
         else {
@@ -167,7 +213,7 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
             id: ru.agent_id,
             name: agents.find((a) => a.id === ru.agent_id)?.name || ru.agent_id,
             count: 1,
-            isTag: false,
+            order: 1,
           });
         }
       } else if (ru.target_tag) {
@@ -179,16 +225,16 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
             id: k,
             name: `Tag : ${ru.target_tag}`,
             count: 1,
-            isTag: true,
+            order: 0,
           });
         }
       }
     }
     return Array.from(countsByKey.values()).sort((a, b) => {
-      if (a.isTag !== b.isTag) return a.isTag ? -1 : 1;
+      if (a.order !== b.order) return a.order - b.order;
       return a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' });
     });
-  }, [rules, agents]);
+  }, [rules, agents, probes]);
 
   useEffect(() => {
     if (activeRuleTab !== 'all' && !serverTabs.some((t) => t.id === activeRuleTab)) {
@@ -201,16 +247,33 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
     [activeRuleTab, globalRules, rules],
   );
 
+  const onTargetChange = (nextTarget: string) => {
+    setTarget(nextTarget);
+    if (isProbeTarget(nextTarget) && !isProbeMetric(metric)) {
+      setMetric('probe_down');
+      setOperator('gt');
+      setThreshold('0');
+      setForSec('60');
+    } else if (!isProbeTarget(nextTarget) && isProbeMetric(metric)) {
+      setMetric('cpu_pct');
+      setOperator('gt');
+      setThreshold('90');
+      setForSec('300');
+    }
+  };
+
   const selectRuleTab = (tabId: string) => {
     setActiveRuleTab(tabId);
-    setTarget(tabId === 'all' ? '' : tabId);
+    onTargetChange(tabId === 'all' ? '' : tabId);
     setConfirmDeleteRuleId(null);
   };
 
   const onMetricChange = (next: AlertRule['metric']) => {
     setMetric(next);
     setThreshold(defaultThresholdFor(next));
-    if (BINARY_METRICS.has(next) || FIXED_GT_METRICS.has(next)) {
+    if (next === 'probe_tls_expiry') {
+      setOperator('lte');
+    } else if (BINARY_METRICS.has(next) || FIXED_GT_METRICS.has(next) || next === 'probe_latency_ms') {
       setOperator('gt');
     }
   };
@@ -222,6 +285,7 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
       const parsed = parseRuleTarget(target);
       await api.createRule({
         agent_id: parsed.agent_id,
+        probe_id: parsed.probe_id,
         target_tag: parsed.target_tag || undefined,
         metric,
         operator: BINARY_METRICS.has(metric) || FIXED_GT_METRICS.has(metric) ? 'gt' : operator,
@@ -240,7 +304,15 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
     setConfirmDeleteRuleId(null);
     setEditingId(ru.id);
     setEditDraft({
-      target: ru.agent_id ? ru.agent_id : ru.target_tag ? `tag:${ru.target_tag}` : '',
+      target: isProbeMetric(ru.metric)
+        ? ru.probe_id
+          ? `probe:${ru.probe_id}`
+          : 'probes:all'
+        : ru.agent_id
+          ? ru.agent_id
+          : ru.target_tag
+            ? `tag:${ru.target_tag}`
+            : '',
       metric: ru.metric,
       operator: ru.operator || 'gt',
       threshold: String(ru.threshold ?? 0),
@@ -263,6 +335,7 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
       const parsed = parseRuleTarget(editDraft.target);
       await api.updateRule(editingId, {
         agent_id: parsed.agent_id,
+        probe_id: parsed.probe_id,
         target_tag: parsed.target_tag || undefined,
         metric: editDraft.metric,
         operator: BINARY_METRICS.has(editDraft.metric) || FIXED_GT_METRICS.has(editDraft.metric) ? 'gt' : editDraft.operator,
@@ -362,7 +435,7 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
         <form onSubmit={create} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-end">
           <div>
             <label className="block text-xs text-zinc-500 mb-1">Cible</label>
-            <Select className="w-full" value={target} onChange={(e) => setTarget(e.target.value)}>
+            <Select className="w-full" value={target} onChange={(e) => onTargetChange(e.target.value)}>
               <option value="">Tous les serveurs</option>
               {allTags.length > 0 && (
                 <optgroup label="Par tag">
@@ -380,12 +453,20 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
                   </option>
                 ))}
               </optgroup>
+              <optgroup label="Sondes HTTP">
+                <option value="probes:all">Toutes les sondes HTTP</option>
+                {probes.map((p) => (
+                  <option key={`probe:${p.id}`} value={`probe:${p.id}`}>
+                    Sonde : {p.name}
+                  </option>
+                ))}
+              </optgroup>
             </Select>
           </div>
           <div>
             <label className="block text-xs text-zinc-500 mb-1">Métrique</label>
             <Select className="w-full" value={metric} onChange={(e) => onMetricChange(e.target.value as AlertRule['metric'])}>
-              {Object.entries(METRICS).map(([k, lbl]) => (
+              {Object.entries(isProbeTarget(target) ? PROBE_METRICS : SERVER_METRICS).map(([k, lbl]) => (
                 <option key={k} value={k}>
                   {lbl}
                 </option>
@@ -482,17 +563,22 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
           </p>
         ) : (
           visibleRules.map((ru) => {
-            const ruleTargetLabel = ru.agent_id
-              ? agents.find((a) => a.id === ru.agent_id)?.name || ru.agent_id
-              : ru.target_tag
-                ? `Tag : ${ru.target_tag}`
-                : 'Tous les serveurs';
+            const ruleTargetLabel = isProbeMetric(ru.metric)
+              ? ru.probe_id
+                ? `Sonde : ${probes.find((p) => p.id === ru.probe_id)?.name || ru.probe_id}`
+                : 'Toutes les sondes HTTP'
+              : ru.agent_id
+                ? agents.find((a) => a.id === ru.agent_id)?.name || ru.agent_id
+                : ru.target_tag
+                  ? `Tag : ${ru.target_tag}`
+                  : 'Tous les serveurs';
             const isEditing = editingId === ru.id && editDraft !== null;
             const isConfirmingDelete = confirmDeleteRuleId === ru.id;
 
             if (isEditing && editDraft) {
               const editIsBinary = BINARY_METRICS.has(editDraft.metric);
               const editFixedGt = editIsBinary || FIXED_GT_METRICS.has(editDraft.metric);
+              const editTargetIsProbe = isProbeTarget(editDraft.target);
               return (
                 <form key={ru.id} onSubmit={saveEdit} className="p-4 bg-zinc-50/70 dark:bg-zinc-900/50 space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
@@ -501,7 +587,28 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
                       <Select
                         className="w-full"
                         value={editDraft.target}
-                        onChange={(e) => setEditDraft({ ...editDraft, target: e.target.value })}
+                        onChange={(e) => {
+                          const nextTarget = e.target.value;
+                          let nextMetric = editDraft.metric;
+                          let nextThreshold = editDraft.threshold;
+                          let nextOp = editDraft.operator;
+                          if (isProbeTarget(nextTarget) && !isProbeMetric(nextMetric)) {
+                            nextMetric = 'probe_down';
+                            nextThreshold = '0';
+                            nextOp = 'gt';
+                          } else if (!isProbeTarget(nextTarget) && isProbeMetric(nextMetric)) {
+                            nextMetric = 'cpu_pct';
+                            nextThreshold = '90';
+                            nextOp = 'gt';
+                          }
+                          setEditDraft({
+                            ...editDraft,
+                            target: nextTarget,
+                            metric: nextMetric,
+                            threshold: nextThreshold,
+                            operator: nextOp,
+                          });
+                        }}
                       >
                         <option value="">Tous les serveurs</option>
                         {allTags.length > 0 && (
@@ -520,6 +627,14 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
                             </option>
                           ))}
                         </optgroup>
+                        <optgroup label="Sondes HTTP">
+                          <option value="probes:all">Toutes les sondes HTTP</option>
+                          {probes.map((p) => (
+                            <option key={`probe:${p.id}`} value={`probe:${p.id}`}>
+                              Sonde : {p.name}
+                            </option>
+                          ))}
+                        </optgroup>
                       </Select>
                     </div>
                     <div>
@@ -533,11 +648,16 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
                             ...editDraft,
                             metric: next,
                             threshold: defaultThresholdFor(next),
-                            operator: BINARY_METRICS.has(next) || FIXED_GT_METRICS.has(next) ? 'gt' : editDraft.operator,
+                            operator:
+                              next === 'probe_tls_expiry'
+                                ? 'lte'
+                                : BINARY_METRICS.has(next) || FIXED_GT_METRICS.has(next) || next === 'probe_latency_ms'
+                                  ? 'gt'
+                                  : editDraft.operator,
                           });
                         }}
                       >
-                        {Object.entries(METRICS).map(([k, lbl]) => (
+                        {Object.entries(editTargetIsProbe ? PROBE_METRICS : SERVER_METRICS).map(([k, lbl]) => (
                           <option key={k} value={k}>
                             {lbl}
                           </option>

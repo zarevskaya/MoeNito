@@ -37,7 +37,7 @@ func (r *AlertRepo) SetReadDB(rd *sql.DB) {
 }
 
 func (r *AlertRepo) ListRules(ctx context.Context) ([]domain.AlertRule, error) {
-	rows, err := r.readDB.QueryContext(ctx, `SELECT id, agent_id, target_tag, metric, operator, threshold, for_seconds, severity, enabled, created_at, updated_at FROM alert_rules ORDER BY created_at DESC`)
+	rows, err := r.readDB.QueryContext(ctx, `SELECT id, agent_id, probe_id, target_tag, metric, operator, threshold, for_seconds, severity, enabled, created_at, updated_at FROM alert_rules ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -45,14 +45,18 @@ func (r *AlertRepo) ListRules(ctx context.Context) ([]domain.AlertRule, error) {
 	out := []domain.AlertRule{}
 	for rows.Next() {
 		var ru domain.AlertRule
-		var agentID sql.NullString
+		var agentID, probeID sql.NullString
 		var en int
-		if err := rows.Scan(&ru.ID, &agentID, &ru.TargetTag, &ru.Metric, &ru.Operator, &ru.Threshold, &ru.ForSeconds, &ru.Severity, &en, &ru.CreatedAt, &ru.UpdatedAt); err != nil {
+		if err := rows.Scan(&ru.ID, &agentID, &probeID, &ru.TargetTag, &ru.Metric, &ru.Operator, &ru.Threshold, &ru.ForSeconds, &ru.Severity, &en, &ru.CreatedAt, &ru.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if agentID.Valid {
 			v := agentID.String
 			ru.AgentID = &v
+		}
+		if probeID.Valid {
+			v := probeID.String
+			ru.ProbeID = &v
 		}
 		if ru.Severity == "" {
 			ru.Severity = "auto"
@@ -72,8 +76,8 @@ func (r *AlertRepo) CreateRule(ctx context.Context, ru domain.AlertRule) error {
 		ru.Severity = "auto"
 	}
 	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO alert_rules (id, agent_id, target_tag, metric, operator, threshold, for_seconds, severity, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ru.ID, ru.AgentID, ru.TargetTag, ru.Metric, ru.Operator, ru.Threshold, ru.ForSeconds, ru.Severity, en, ru.CreatedAt, ru.UpdatedAt)
+		`INSERT INTO alert_rules (id, agent_id, probe_id, target_tag, metric, operator, threshold, for_seconds, severity, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ru.ID, ru.AgentID, ru.ProbeID, ru.TargetTag, ru.Metric, ru.Operator, ru.Threshold, ru.ForSeconds, ru.Severity, en, ru.CreatedAt, ru.UpdatedAt)
 	return err
 }
 
@@ -86,10 +90,11 @@ func (r *AlertRepo) UpsertRule(ctx context.Context, ru domain.AlertRule) error {
 		ru.Severity = "auto"
 	}
 	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO alert_rules (id, agent_id, target_tag, metric, operator, threshold, for_seconds, severity, enabled, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO alert_rules (id, agent_id, probe_id, target_tag, metric, operator, threshold, for_seconds, severity, enabled, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
 		   agent_id=excluded.agent_id,
+		   probe_id=excluded.probe_id,
 		   target_tag=excluded.target_tag,
 		   metric=excluded.metric,
 		   operator=excluded.operator,
@@ -98,17 +103,17 @@ func (r *AlertRepo) UpsertRule(ctx context.Context, ru domain.AlertRule) error {
 		   severity=excluded.severity,
 		   enabled=excluded.enabled,
 		   updated_at=excluded.updated_at`,
-		ru.ID, ru.AgentID, ru.TargetTag, ru.Metric, ru.Operator, ru.Threshold, ru.ForSeconds, ru.Severity, en, ru.CreatedAt, ru.UpdatedAt)
+		ru.ID, ru.AgentID, ru.ProbeID, ru.TargetTag, ru.Metric, ru.Operator, ru.Threshold, ru.ForSeconds, ru.Severity, en, ru.CreatedAt, ru.UpdatedAt)
 	return err
 }
 
 func (r *AlertRepo) GetRuleByID(ctx context.Context, id string) (*domain.AlertRule, error) {
 	var ru domain.AlertRule
-	var agentID sql.NullString
+	var agentID, probeID sql.NullString
 	var en int
 	err := r.db.QueryRowContext(ctx,
-		`SELECT id, agent_id, target_tag, metric, operator, threshold, for_seconds, severity, enabled, created_at, updated_at FROM alert_rules WHERE id=?`,
-		id).Scan(&ru.ID, &agentID, &ru.TargetTag, &ru.Metric, &ru.Operator, &ru.Threshold, &ru.ForSeconds, &ru.Severity, &en, &ru.CreatedAt, &ru.UpdatedAt)
+		`SELECT id, agent_id, probe_id, target_tag, metric, operator, threshold, for_seconds, severity, enabled, created_at, updated_at FROM alert_rules WHERE id=?`,
+		id).Scan(&ru.ID, &agentID, &probeID, &ru.TargetTag, &ru.Metric, &ru.Operator, &ru.Threshold, &ru.ForSeconds, &ru.Severity, &en, &ru.CreatedAt, &ru.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -118,6 +123,10 @@ func (r *AlertRepo) GetRuleByID(ctx context.Context, id string) (*domain.AlertRu
 	if agentID.Valid {
 		v := agentID.String
 		ru.AgentID = &v
+	}
+	if probeID.Valid {
+		v := probeID.String
+		ru.ProbeID = &v
 	}
 	if ru.Severity == "" {
 		ru.Severity = "auto"
@@ -135,8 +144,8 @@ func (r *AlertRepo) UpdateRule(ctx context.Context, ru domain.AlertRule) (bool, 
 		ru.Severity = "auto"
 	}
 	res, err := r.db.ExecContext(ctx,
-		`UPDATE alert_rules SET agent_id=?, target_tag=?, metric=?, operator=?, threshold=?, for_seconds=?, severity=?, enabled=?, updated_at=? WHERE id=?`,
-		ru.AgentID, ru.TargetTag, ru.Metric, ru.Operator, ru.Threshold, ru.ForSeconds, ru.Severity, en, ru.UpdatedAt, ru.ID)
+		`UPDATE alert_rules SET agent_id=?, probe_id=?, target_tag=?, metric=?, operator=?, threshold=?, for_seconds=?, severity=?, enabled=?, updated_at=? WHERE id=?`,
+		ru.AgentID, ru.ProbeID, ru.TargetTag, ru.Metric, ru.Operator, ru.Threshold, ru.ForSeconds, ru.Severity, en, ru.UpdatedAt, ru.ID)
 	if err != nil {
 		return false, err
 	}
@@ -159,9 +168,13 @@ func (r *AlertRepo) DeleteRule(ctx context.Context, id string) error {
 }
 
 func (r *AlertRepo) InsertEvent(ctx context.Context, ev domain.AlertEvent) (int64, error) {
+	var agentID any
+	if ev.AgentID != "" {
+		agentID = ev.AgentID
+	}
 	res, err := r.db.ExecContext(ctx,
-		`INSERT INTO alert_events (rule_id, agent_id, severity, state, metric, value, threshold, message, triggered_at, resolved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ev.RuleID, ev.AgentID, ev.Severity, ev.State, ev.Metric, ev.Value, ev.Threshold, ev.Message, ev.TriggeredAt, ev.ResolvedAt)
+		`INSERT INTO alert_events (rule_id, agent_id, probe_id, severity, state, metric, value, threshold, message, triggered_at, resolved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ev.RuleID, agentID, ev.ProbeID, ev.Severity, ev.State, ev.Metric, ev.Value, ev.Threshold, ev.Message, ev.TriggeredAt, ev.ResolvedAt)
 	if err != nil {
 		return 0, err
 	}
@@ -184,6 +197,25 @@ func (r *AlertRepo) HasOpenEvent(ctx context.Context, ruleID, agentID string) (b
 	err := r.readDB.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM alert_events WHERE rule_id=? AND agent_id=? AND state='firing'`,
 		ruleID, agentID).Scan(&c)
+	return c > 0, err
+}
+
+func (r *AlertRepo) ResolveOpenProbeEvent(ctx context.Context, ruleID, probeID string, now int64) (bool, error) {
+	res, err := r.db.ExecContext(ctx,
+		`UPDATE alert_events SET state='resolved', resolved_at=? WHERE rule_id=? AND probe_id=? AND state='firing'`,
+		now, ruleID, probeID)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (r *AlertRepo) HasOpenProbeEvent(ctx context.Context, ruleID, probeID string) (bool, error) {
+	var c int
+	err := r.readDB.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM alert_events WHERE rule_id=? AND probe_id=? AND state='firing'`,
+		ruleID, probeID).Scan(&c)
 	return c > 0, err
 }
 
@@ -266,7 +298,7 @@ func (r *AlertRepo) ListEventsFiltered(ctx context.Context, f AlertEventFilter) 
 	}
 	if s := strings.TrimSpace(f.Query); s != "" {
 		like := "%" + strings.ToLower(s) + "%"
-		conds = append(conds, "(LOWER(e.message) LIKE ? OR LOWER(COALESCE(a.name, e.agent_id)) LIKE ?)")
+		conds = append(conds, "(LOWER(e.message) LIKE ? OR LOWER(COALESCE(a.name, p.name, e.agent_id, e.probe_id, '')) LIKE ?)")
 		args = append(args, like, like)
 	}
 
@@ -277,16 +309,17 @@ func (r *AlertRepo) ListEventsFiltered(ctx context.Context, f AlertEventFilter) 
 
 	var filteredTotal int
 	if err := r.readDB.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM alert_events e LEFT JOIN agents a ON a.id = e.agent_id`+where,
+		`SELECT COUNT(*) FROM alert_events e LEFT JOIN agents a ON a.id = e.agent_id LEFT JOIN http_probes p ON p.id = e.probe_id`+where,
 		args...).Scan(&filteredTotal); err != nil {
 		return nil, 0, counts, err
 	}
 
 	queryArgs := append(append([]any(nil), args...), limit, offset)
 	rows, err := r.readDB.QueryContext(ctx, `
-		SELECT e.id, e.rule_id, e.agent_id, COALESCE(a.name, e.agent_id), e.severity, e.state, e.metric, e.value, e.threshold, e.message, e.triggered_at, e.resolved_at
+		SELECT e.id, e.rule_id, COALESCE(e.agent_id, ''), e.probe_id, COALESCE(a.name, p.name, e.agent_id, e.probe_id, ''), e.severity, e.state, e.metric, e.value, e.threshold, e.message, e.triggered_at, e.resolved_at
 		FROM alert_events e
-		LEFT JOIN agents a ON a.id = e.agent_id`+where+`
+		LEFT JOIN agents a ON a.id = e.agent_id
+		LEFT JOIN http_probes p ON p.id = e.probe_id`+where+`
 		ORDER BY e.triggered_at DESC, e.id DESC
 		LIMIT ? OFFSET ?`, queryArgs...)
 	if err != nil {
@@ -296,14 +329,18 @@ func (r *AlertRepo) ListEventsFiltered(ctx context.Context, f AlertEventFilter) 
 	out := []domain.AlertEvent{}
 	for rows.Next() {
 		var ev domain.AlertEvent
-		var ruleID sql.NullString
+		var ruleID, probeID sql.NullString
 		var resolved sql.NullInt64
-		if err := rows.Scan(&ev.ID, &ruleID, &ev.AgentID, &ev.AgentName, &ev.Severity, &ev.State, &ev.Metric, &ev.Value, &ev.Threshold, &ev.Message, &ev.TriggeredAt, &resolved); err != nil {
+		if err := rows.Scan(&ev.ID, &ruleID, &ev.AgentID, &probeID, &ev.AgentName, &ev.Severity, &ev.State, &ev.Metric, &ev.Value, &ev.Threshold, &ev.Message, &ev.TriggeredAt, &resolved); err != nil {
 			return nil, 0, counts, err
 		}
 		if ruleID.Valid {
 			v := ruleID.String
 			ev.RuleID = &v
+		}
+		if probeID.Valid {
+			v := probeID.String
+			ev.ProbeID = &v
 		}
 		if resolved.Valid {
 			v := resolved.Int64

@@ -271,6 +271,7 @@ export interface MetricPoint {
 export interface AlertRule {
   id: string;
   agent_id: string | null;
+  probe_id?: string | null;
   target_tag?: string;
   metric:
     | 'cpu_pct'
@@ -282,7 +283,10 @@ export interface AlertRule {
     | 'docker_unhealthy'
     | 'os_security_updates'
     | 'os_reboot_required'
-    | 'fail2ban_down';
+    | 'fail2ban_down'
+    | 'probe_down'
+    | 'probe_latency_ms'
+    | 'probe_tls_expiry';
   operator: 'gt' | 'gte' | 'lt' | 'lte';
   threshold: number;
   for_seconds: number;
@@ -295,6 +299,7 @@ export interface AlertEvent {
   id: number;
   rule_id?: string;
   agent_id: string;
+  probe_id?: string;
   agent_name: string;
   severity: 'info' | 'warning' | 'critical';
   state: 'firing' | 'resolved';

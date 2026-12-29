@@ -36,10 +36,20 @@ func NewAlertService(repo *repository.AlertRepo, agents *repository.AgentRepo, b
 	}
 }
 
+func isProbeMetric(metric string) bool {
+	switch metric {
+	case "probe_down", "probe_latency_ms", "probe_tls_expiry":
+		return true
+	default:
+		return false
+	}
+}
+
 func validateRuleParams(metric, operator string, forSec int) (string, int, error) {
 	switch metric {
 	case "cpu_pct", "mem_pct", "disk_used_pct", "load_1", "offline",
-		"temp_max", "docker_unhealthy", "os_security_updates", "os_reboot_required", "fail2ban_down":
+		"temp_max", "docker_unhealthy", "os_security_updates", "os_reboot_required", "fail2ban_down",
+		"probe_down", "probe_latency_ms", "probe_tls_expiry":
 	default:
 		return "", 0, errors.New("métrique d'alerte non supportée")
 	}
@@ -68,13 +78,26 @@ func (s *AlertService) CreateRule(ctx context.Context, agentID *string, metric, 
 }
 
 func (s *AlertService) CreateRuleWithOptions(ctx context.Context, agentID *string, targetTag, metric, operator string, threshold float64, forSec int, severity string) (*domain.AlertRule, error) {
+	return s.CreateRuleFull(ctx, agentID, nil, targetTag, metric, operator, threshold, forSec, severity)
+}
+
+func (s *AlertService) CreateRuleFull(ctx context.Context, agentID, probeID *string, targetTag, metric, operator string, threshold float64, forSec int, severity string) (*domain.AlertRule, error) {
 	operator, forSec, err := validateRuleParams(metric, operator, forSec)
 	if err != nil {
 		return nil, err
 	}
 	targetTag = strings.TrimSpace(targetTag)
-	if agentID != nil && *agentID != "" {
+	if isProbeMetric(metric) {
+		agentID = nil
 		targetTag = ""
+		if probeID != nil && strings.TrimSpace(*probeID) == "" {
+			probeID = nil
+		}
+	} else {
+		probeID = nil
+		if agentID != nil && *agentID != "" {
+			targetTag = ""
+		}
 	}
 	idBytes := make([]byte, 8)
 	_, _ = rand.Read(idBytes)
@@ -82,6 +105,7 @@ func (s *AlertService) CreateRuleWithOptions(ctx context.Context, agentID *strin
 	ru := domain.AlertRule{
 		ID:         hex.EncodeToString(idBytes),
 		AgentID:    agentID,
+		ProbeID:    probeID,
 		TargetTag:  targetTag,
 		Metric:     metric,
 		Operator:   operator,
@@ -100,10 +124,14 @@ func (s *AlertService) CreateRuleWithOptions(ctx context.Context, agentID *strin
 }
 
 func (s *AlertService) UpdateRule(ctx context.Context, id string, agentID *string, metric, operator string, threshold float64, forSec int, enabled *bool) (*domain.AlertRule, error) {
-	return s.UpdateRuleWithOptions(ctx, id, agentID, "", metric, operator, threshold, forSec, "", enabled)
+	return s.UpdateRuleFull(ctx, id, agentID, nil, "", metric, operator, threshold, forSec, "", enabled)
 }
 
 func (s *AlertService) UpdateRuleWithOptions(ctx context.Context, id string, agentID *string, targetTag, metric, operator string, threshold float64, forSec int, severity string, enabled *bool) (*domain.AlertRule, error) {
+	return s.UpdateRuleFull(ctx, id, agentID, nil, targetTag, metric, operator, threshold, forSec, severity, enabled)
+}
+
+func (s *AlertService) UpdateRuleFull(ctx context.Context, id string, agentID, probeID *string, targetTag, metric, operator string, threshold float64, forSec int, severity string, enabled *bool) (*domain.AlertRule, error) {
 	existing, err := s.repo.GetRuleByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -116,8 +144,17 @@ func (s *AlertService) UpdateRuleWithOptions(ctx context.Context, id string, age
 		return nil, err
 	}
 	targetTag = strings.TrimSpace(targetTag)
-	if agentID != nil && *agentID != "" {
+	if isProbeMetric(metric) {
+		agentID = nil
 		targetTag = ""
+		if probeID != nil && strings.TrimSpace(*probeID) == "" {
+			probeID = nil
+		}
+	} else {
+		probeID = nil
+		if agentID != nil && *agentID != "" {
+			targetTag = ""
+		}
 	}
 	sev := existing.Severity
 	if strings.TrimSpace(severity) != "" {
@@ -130,6 +167,7 @@ func (s *AlertService) UpdateRuleWithOptions(ctx context.Context, id string, age
 	ru := domain.AlertRule{
 		ID:         existing.ID,
 		AgentID:    agentID,
+		ProbeID:    probeID,
 		TargetTag:  targetTag,
 		Metric:     metric,
 		Operator:   operator,
@@ -157,7 +195,8 @@ func (s *AlertService) UpdateRuleWithOptions(ctx context.Context, id string, age
 func (s *AlertService) ImportRule(ctx context.Context, ru domain.AlertRule) (bool, error) {
 	switch ru.Metric {
 	case "cpu_pct", "mem_pct", "disk_used_pct", "load_1", "offline",
-		"temp_max", "docker_unhealthy", "os_security_updates", "os_reboot_required", "fail2ban_down":
+		"temp_max", "docker_unhealthy", "os_security_updates", "os_reboot_required", "fail2ban_down",
+		"probe_down", "probe_latency_ms", "probe_tls_expiry":
 	default:
 		return false, errors.New("métrique d'alerte non supportée")
 	}
@@ -319,7 +358,7 @@ func (s *AlertService) EvaluateMetrics(ctx context.Context, ag domain.Agent, sys
 		return
 	}
 	for _, ru := range rules {
-		if !ru.Enabled || ru.Metric == "offline" {
+		if !ru.Enabled || ru.Metric == "offline" || isProbeMetric(ru.Metric) {
 			continue
 		}
 		if !ruleMatchesAgent(ru, ag.ID, tags) {
@@ -451,6 +490,154 @@ func (s *AlertService) handleCondition(ctx context.Context, ru domain.AlertRule,
 			Message:   msg,
 			Timestamp: now,
 		})
+	}
+}
+
+// EvaluateProbeCheck évalue les règles d'alerte dédiées aux sondes HTTP/TLS (probe_down, probe_latency_ms, probe_tls_expiry).
+// Retourne (handledDown, handledTLS) = true si au moins une règle (active ou désactivée) couvre cette sonde pour ces types.
+func (s *AlertService) EvaluateProbeCheck(ctx context.Context, p domain.HTTPProbe, up bool, code int, latencyMs int64, errMsg string, tlsExpiryAt int64, now int64) (handledDown bool, handledTLS bool) {
+	rules, err := s.ListRules(ctx)
+	if err != nil {
+		return false, false
+	}
+	for _, ru := range rules {
+		if !isProbeMetric(ru.Metric) {
+			continue
+		}
+		if ru.ProbeID != nil && *ru.ProbeID != "" && *ru.ProbeID != p.ID {
+			continue
+		}
+		if ru.Metric == "probe_down" {
+			handledDown = true
+		}
+		if ru.Metric == "probe_tls_expiry" {
+			handledTLS = true
+		}
+		if !ru.Enabled {
+			continue
+		}
+		switch ru.Metric {
+		case "probe_down":
+			val := float64(0)
+			if !up {
+				val = 1
+			}
+			s.handleProbeCondition(ctx, ru, p, val, !up, errMsg, code, latencyMs, now)
+		case "probe_latency_ms":
+			if !up {
+				continue
+			}
+			val := float64(latencyMs)
+			s.handleProbeCondition(ctx, ru, p, val, compare(val, ru.Operator, ru.Threshold), errMsg, code, latencyMs, now)
+		case "probe_tls_expiry":
+			if !up || tlsExpiryAt <= 0 {
+				continue
+			}
+			daysLeft := float64(tlsExpiryAt-now) / 86400.0
+			s.handleProbeCondition(ctx, ru, p, daysLeft, compare(daysLeft, ru.Operator, ru.Threshold), errMsg, code, latencyMs, now)
+		}
+	}
+	return handledDown, handledTLS
+}
+
+func (s *AlertService) handleProbeCondition(ctx context.Context, ru domain.AlertRule, p domain.HTTPProbe, val float64, breached bool, errMsg string, code int, latencyMs int64, now int64) {
+	key := "probe:" + ru.ID + ":" + p.ID
+	s.mu.Lock()
+	if !breached {
+		delete(s.breachSince, key)
+		s.mu.Unlock()
+		resolved, err := s.repo.ResolveOpenProbeEvent(ctx, ru.ID, p.ID, now)
+		if err == nil && resolved && s.bus != nil {
+			rid := ru.ID
+			msg := fmt.Sprintf("Retour à la normale pour %s (%s)", p.Name, p.URL)
+			if ru.Metric == "probe_down" {
+				msg = fmt.Sprintf("%s répond à nouveau (HTTP %d, %d ms)", p.URL, code, latencyMs)
+			} else if ru.Metric == "probe_latency_ms" {
+				msg = fmt.Sprintf("Latence rétablie sur %s : %d ms (seuil %.0f ms)", p.URL, latencyMs, ru.Threshold)
+			}
+			s.bus.Publish(domain.Event{
+				Type:      domain.EventAlertResolved,
+				Severity:  "info",
+				AgentName: p.Name,
+				RuleID:    &rid,
+				Metric:    ru.Metric,
+				Value:     val,
+				Threshold: ru.Threshold,
+				Title:     fmt.Sprintf("[Sonde %s] Alerte résolue : %s", p.Name, metricLabel(ru.Metric)),
+				Message:   msg,
+				Timestamp: now,
+			})
+		}
+		return
+	}
+
+	since, exists := s.breachSince[key]
+	if !exists {
+		since = now
+		s.breachSince[key] = since
+	}
+	s.mu.Unlock()
+
+	if now-since < int64(ru.ForSeconds) {
+		return
+	}
+	open, err := s.repo.HasOpenProbeEvent(ctx, ru.ID, p.ID)
+	if err != nil || open {
+		return
+	}
+
+	rid := ru.ID
+	pid := p.ID
+	sev := "warning"
+	if ru.Severity == "warning" || ru.Severity == "critical" {
+		sev = ru.Severity
+	} else if ru.Metric == "probe_down" || (ru.Metric == "probe_tls_expiry" && val <= 3) {
+		sev = "critical"
+	}
+
+	msg := formatProbeAlertMessage(p, ru, val, errMsg)
+	if _, err := s.repo.InsertEvent(ctx, domain.AlertEvent{
+		RuleID:      &rid,
+		ProbeID:     &pid,
+		Severity:    sev,
+		State:       "firing",
+		Metric:      ru.Metric,
+		Value:       val,
+		Threshold:   ru.Threshold,
+		Message:     msg,
+		TriggeredAt: now,
+	}); err != nil {
+		return
+	}
+	if s.bus != nil {
+		s.bus.Publish(domain.Event{
+			Type:      domain.EventAlertTriggered,
+			Severity:  sev,
+			AgentName: p.Name,
+			RuleID:    &rid,
+			Metric:    ru.Metric,
+			Value:     val,
+			Threshold: ru.Threshold,
+			Title:     fmt.Sprintf("[Sonde %s] %s", p.Name, metricLabel(ru.Metric)),
+			Message:   msg,
+			Timestamp: now,
+		})
+	}
+}
+
+func formatProbeAlertMessage(p domain.HTTPProbe, ru domain.AlertRule, val float64, errMsg string) string {
+	switch ru.Metric {
+	case "probe_down":
+		if errMsg != "" {
+			return fmt.Sprintf("%s est indisponible : %s", p.URL, errMsg)
+		}
+		return fmt.Sprintf("%s est indisponible.", p.URL)
+	case "probe_latency_ms":
+		return fmt.Sprintf("Latence élevée sur %s : %.0f ms (seuil %.0f ms).", p.URL, val, ru.Threshold)
+	case "probe_tls_expiry":
+		return fmt.Sprintf("Le certificat TLS de %s expire dans %.0f jour(s) (seuil %.0f j).", p.URL, val, ru.Threshold)
+	default:
+		return fmt.Sprintf("%s sur %s : %.1f (seuil %.1f)", metricLabel(ru.Metric), p.Name, val, ru.Threshold)
 	}
 }
 
@@ -616,6 +803,12 @@ func metricLabel(m string) string {
 		return "Redémarrage système requis"
 	case "fail2ban_down":
 		return "Fail2ban inactif"
+	case "probe_down":
+		return "Sonde HTTP indisponible"
+	case "probe_latency_ms":
+		return "Latence sonde HTTP (ms)"
+	case "probe_tls_expiry":
+		return "Expiration SSL (jours)"
 	default:
 		return m
 	}
