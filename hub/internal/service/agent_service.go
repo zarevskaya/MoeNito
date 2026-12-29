@@ -143,15 +143,12 @@ func BuildAgentCompose(name, hubWSURL, token, version string) string {
 	if strings.TrimSpace(hubWSURL) == "" {
 		hubWSURL = "wss://votre-hub.exemple.fr/ws/agent"
 	}
-	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
-	if version == "" {
-		version = "0.9.2"
-	}
+	_ = version
 	return fmt.Sprintf(`name: moenito-agent
 
 services:
   moenito-agent:
-    image: ghcr.io/zarevskaya/moenito-agent:%s
+    image: ghcr.io/zarevskaya/moenito-agent:latest
     container_name: moenito-agent
     restart: unless-stopped
     read_only: true
@@ -186,5 +183,5 @@ services:
 networks:
   moenito-agent-net:
     driver: bridge
-`, version, hubWSURL, token, name)
+`, hubWSURL, token, name)
 }
