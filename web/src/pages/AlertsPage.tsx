@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Bell, Check, CheckCircle2, ChevronDown, Clock, Filter, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { api, type Agent, type AlertEvent, type AlertEventCounts, type AlertRule } from '../lib/api';
 import { fmtAgo, fmtDateTime, fmtDuration } from '../lib/format';
@@ -60,7 +60,8 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
   const [threshold, setThreshold] = useState('90');
   const [forSec, setForSec] = useState('300');
 
-  // Édition inline d'une règle
+  // Édition inline d'une règle & onglets par serveur
+  const [activeRuleTab, setActiveRuleTab] = useState<string>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<RuleDraft | null>(null);
   const [confirmDeleteRuleId, setConfirmDeleteRuleId] = useState<string | null>(null);
@@ -127,6 +128,41 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
     );
   }, [loadEvents]);
 
+  const globalRules = useMemo(() => rules.filter((ru) => !ru.agent_id), [rules]);
+
+  const serverTabs = useMemo(() => {
+    const countsByAgent = new Map<string, number>();
+    for (const ru of rules) {
+      if (ru.agent_id) {
+        countsByAgent.set(ru.agent_id, (countsByAgent.get(ru.agent_id) || 0) + 1);
+      }
+    }
+    return Array.from(countsByAgent.entries())
+      .map(([id, count]) => ({
+        id,
+        name: agents.find((a) => a.id === id)?.name || id,
+        count,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
+  }, [rules, agents]);
+
+  useEffect(() => {
+    if (activeRuleTab !== 'all' && !serverTabs.some((t) => t.id === activeRuleTab)) {
+      setActiveRuleTab('all');
+    }
+  }, [activeRuleTab, serverTabs]);
+
+  const visibleRules = useMemo(
+    () => (activeRuleTab === 'all' ? globalRules : rules.filter((ru) => ru.agent_id === activeRuleTab)),
+    [activeRuleTab, globalRules, rules],
+  );
+
+  const selectRuleTab = (tabId: string) => {
+    setActiveRuleTab(tabId);
+    setAgentId(tabId === 'all' ? '' : tabId);
+    setConfirmDeleteRuleId(null);
+  };
+
   const onMetricChange = (next: AlertRule['metric']) => {
     setMetric(next);
     setThreshold(defaultThresholdFor(next));
@@ -146,6 +182,7 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
         threshold: BINARY_METRICS.has(metric) ? 0 : Number(threshold) || 0,
         for_seconds: Math.max(0, Number(forSec) || 0),
       });
+      setActiveRuleTab(agentId || 'all');
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible de créer la règle');
@@ -183,8 +220,10 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
         for_seconds: Math.max(0, Number(editDraft.forSec) || 0),
         enabled: editDraft.enabled,
       });
+      const nextTab = editDraft.agentId || 'all';
       setEditingId(null);
       setEditDraft(null);
+      setActiveRuleTab(nextTab);
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible de mettre à jour la règle');
@@ -328,14 +367,47 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
 
       {/* Règles configurées */}
       <Card className="divide-y divide-zinc-200/70 dark:divide-zinc-800">
-        <div className="p-4 font-semibold text-sm flex items-center gap-2">
-          <Bell className="h-4 w-4 text-violet-500" />
-          Règles configurées ({rules.length})
+        <div className="p-4 space-y-3">
+          <div className="font-semibold text-sm flex items-center gap-2">
+            <Bell className="h-4 w-4 text-violet-500" />
+            Règles configurées ({rules.length})
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => selectRuleTab('all')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition border ${
+                activeRuleTab === 'all'
+                  ? 'bg-violet-600 text-white border-violet-600'
+                  : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100/70 dark:hover:bg-zinc-800/60'
+              }`}
+            >
+              Tous ({globalRules.length})
+            </button>
+            {serverTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => selectRuleTab(tab.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition border ${
+                  activeRuleTab === tab.id
+                    ? 'bg-violet-600 text-white border-violet-600'
+                    : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100/70 dark:hover:bg-zinc-800/60'
+                }`}
+              >
+                {tab.name} ({tab.count})
+              </button>
+            ))}
+          </div>
         </div>
-        {rules.length === 0 ? (
-          <p className="p-6 text-center text-xs text-zinc-500">Aucune règle configurée.</p>
+        {visibleRules.length === 0 ? (
+          <p className="p-6 text-center text-xs text-zinc-500">
+            {rules.length === 0
+              ? 'Aucune règle configurée.'
+              : 'Aucune règle globale dans « Tous » (consultez les onglets serveurs ci-dessus).'}
+          </p>
         ) : (
-          rules.map((ru) => {
+          visibleRules.map((ru) => {
             const target = ru.agent_id ? agents.find((a) => a.id === ru.agent_id)?.name || ru.agent_id : 'Tous les serveurs';
             const isEditing = editingId === ru.id && editDraft !== null;
             const isConfirmingDelete = confirmDeleteRuleId === ru.id;
