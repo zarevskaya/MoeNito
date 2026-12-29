@@ -255,6 +255,11 @@ func (s *AlertService) PurgeOldResolvedEvents(ctx context.Context, cutoff int64)
 
 // EvaluateMetrics vérifie toutes les règles actives applicables à cet agent.
 func (s *AlertService) EvaluateMetrics(ctx context.Context, ag domain.Agent, sys model.SystemMetrics, containers []model.ContainerStat, exts map[string]json.RawMessage, now int64) {
+	if s.agents != nil {
+		if until, err := s.agents.GetMaintenanceUntil(ctx, ag.ID); err == nil && until > now {
+			return
+		}
+	}
 	rules, err := s.ListRules(ctx)
 	if err != nil {
 		return
@@ -299,7 +304,7 @@ func (s *AlertService) CheckOfflineRules(ctx context.Context) {
 			continue
 		}
 		for _, ag := range agents {
-			if ag.Status == "pending" {
+			if ag.Status == "pending" || ag.MaintenanceUntil > now {
 				continue
 			}
 			if ru.AgentID != nil && *ru.AgentID != "" && *ru.AgentID != ag.ID {

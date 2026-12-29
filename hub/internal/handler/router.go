@@ -69,6 +69,7 @@ func NewRouter(d RouterDeps) http.Handler {
 			priv.Post("/agents", d.AgentH.Create)
 			priv.Get("/agents/{id}", d.AgentH.Get)
 			priv.Patch("/agents/{id}", d.AgentH.Rename)
+			priv.Post("/agents/{id}/maintenance", d.AgentH.SetMaintenance)
 			priv.Delete("/agents/{id}", d.AgentH.Delete)
 			priv.Get("/agents/{id}/metrics", d.AgentH.Metrics)
 			priv.Get("/agents/{id}/containers", d.AgentH.Containers)

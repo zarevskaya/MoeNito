@@ -84,6 +84,7 @@ func main() {
 		logger.Info("first-time setup code (required to create admin account)", "setup_code", setupCode)
 	}
 	agentSvc := service.NewAgentService(agentRepo, metricsRepo, state)
+	agentSvc.SetConnEvents(connEventRepo)
 	osUpdateSvc := service.NewOSUpdateService(osJobRepo, agentRepo, state)
 	logsSvc := service.NewLogsService(agentRepo, connEventRepo, state)
 	if err := osUpdateSvc.MarkOrphanJobsInterrupted(context.Background()); err != nil {

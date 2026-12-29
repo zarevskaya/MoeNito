@@ -104,3 +104,19 @@ export function fmtDateTime(ts: number | undefined | null): string {
     minute: '2-digit',
   });
 }
+
+function parseSemver(v?: string | null): [number, number, number] | null {
+  if (!v) return null;
+  const m = v.trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+export function isVersionOutdated(agentVer?: string | null, hubVer?: string | null): boolean {
+  const a = parseSemver(agentVer);
+  const h = parseSemver(hubVer);
+  if (!a || !h) return false;
+  if (a[0] !== h[0]) return a[0] < h[0];
+  if (a[1] !== h[1]) return a[1] < h[1];
+  return a[2] < h[2];
+}

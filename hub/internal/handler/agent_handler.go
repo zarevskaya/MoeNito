@@ -63,17 +63,41 @@ func (h *AgentHandler) Get(w http.ResponseWriter, r *http.Request) {
 func (h *AgentHandler) Rename(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var body struct {
-		Name string `json:"name"`
+		Name  *string   `json:"name"`
+		Notes *string   `json:"notes"`
+		Tags  *[]string `json:"tags"`
 	}
-	if err := decodeJSON(r, &body, 8<<10); err != nil {
+	if err := decodeJSON(r, &body, 16<<10); err != nil {
 		writeErr(w, http.StatusBadRequest, "Requête JSON invalide")
 		return
 	}
-	if err := h.agents.Rename(r.Context(), id, body.Name); err != nil {
+	if body.Name == nil && body.Notes == nil && body.Tags == nil {
+		writeErr(w, http.StatusBadRequest, "Aucun champ à mettre à jour")
+		return
+	}
+	if err := h.agents.UpdateProfile(r.Context(), id, body.Name, body.Notes, body.Tags); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (h *AgentHandler) SetMaintenance(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var body struct {
+		DurationMinutes int   `json:"duration_minutes"`
+		Until           int64 `json:"until"`
+	}
+	if err := decodeJSON(r, &body, 4<<10); err != nil {
+		writeErr(w, http.StatusBadRequest, "Requête JSON invalide")
+		return
+	}
+	until, err := h.agents.SetMaintenance(r.Context(), id, body.DurationMinutes, body.Until)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "Impossible de modifier le mode maintenance")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "maintenance_until": until})
 }
 
 func (h *AgentHandler) Delete(w http.ResponseWriter, r *http.Request) {

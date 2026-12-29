@@ -232,6 +232,11 @@ export interface Agent {
   capabilities: string[];
   status: 'pending' | 'online' | 'offline';
   last_seen_at: number;
+  maintenance_until?: number;
+  notes?: string;
+  tags?: string[];
+  uptime_7d?: number;
+  uptime_30d?: number;
   created_at: number;
   latest?: SystemMetrics;
   extensions?: {
@@ -381,6 +386,10 @@ export const api = {
   listAgents: () => req<{ agents: Agent[] }>('GET', '/api/v1/agents'),
   createAgent: (name: string) => req<{ agent: Agent; token: string; compose_snippet: string }>('POST', '/api/v1/agents', { name }),
   renameAgent: (id: string, name: string) => req('PATCH', `/api/v1/agents/${encodeURIComponent(id)}`, { name }),
+  updateAgentProfile: (id: string, patch: { name?: string; notes?: string; tags?: string[] }) =>
+    req<{ ok: boolean }>('PATCH', `/api/v1/agents/${encodeURIComponent(id)}`, patch),
+  setAgentMaintenance: (id: string, opts: { duration_minutes?: number; until?: number }) =>
+    req<{ ok: boolean; maintenance_until: number }>('POST', `/api/v1/agents/${encodeURIComponent(id)}/maintenance`, opts),
   deleteAgent: (id: string) => req('DELETE', `/api/v1/agents/${encodeURIComponent(id)}`),
   getMetrics: (id: string, range: string) => req<{ range: string; points: MetricPoint[] }>('GET', `/api/v1/agents/${encodeURIComponent(id)}/metrics?range=${encodeURIComponent(range)}`),
   getContainers: (id: string) => req<{ containers: ContainerStat[] }>('GET', `/api/v1/agents/${encodeURIComponent(id)}/containers`),

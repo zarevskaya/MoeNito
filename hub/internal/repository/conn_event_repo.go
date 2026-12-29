@@ -69,3 +69,35 @@ func (r *ConnEventRepo) PurgeBefore(ctx context.Context, cutoff int64) error {
 	_, err := r.db.ExecContext(ctx, `DELETE FROM agent_connection_events WHERE created_at < ?`, cutoff)
 	return err
 }
+
+type DowntimeInterval struct {
+	Start int64
+	End   int64
+}
+
+// ListDowntimesSince retourne les intervalles d'indisponibilité (start, end) par agent depuis cutoff.
+func (r *ConnEventRepo) ListDowntimesSince(ctx context.Context, cutoff int64) (map[string][]DowntimeInterval, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT agent_id, duration_sec, created_at
+		FROM agent_connection_events
+		WHERE event_type = 'connected' AND duration_sec > 0 AND created_at >= ?`, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[string][]DowntimeInterval)
+	for rows.Next() {
+		var agentID string
+		var dur, endTS int64
+		if err := rows.Scan(&agentID, &dur, &endTS); err != nil {
+			return nil, err
+		}
+		startTS := endTS - dur
+		if startTS < 0 {
+			startTS = 0
+		}
+		out[agentID] = append(out[agentID], DowntimeInterval{Start: startTS, End: endTS})
+	}
+	return out, rows.Err()
+}

@@ -25,24 +25,29 @@ type Session struct {
 }
 
 type Agent struct {
-	ID           string               `json:"id"`
-	Name         string               `json:"name"`
-	TokenHash    string               `json:"-"`
-	TokenPrefix  string               `json:"token_prefix"`
-	Hostname     string               `json:"hostname"`
-	OS           string               `json:"os"`
-	Arch         string               `json:"arch"`
-	Kernel       string               `json:"kernel"`
-	CPUCores     int                  `json:"cpu_cores"`
-	MemTotal     uint64               `json:"mem_total"`
-	AgentVersion string               `json:"agent_version"`
-	Capabilities []string             `json:"capabilities"`
-	Status       string               `json:"status"` // pending | online | offline
-	LastSeenAt   int64                `json:"last_seen_at"`
-	CreatedAt    int64                `json:"created_at"`
-	UpdatedAt    int64                `json:"updated_at"`
-	Latest       *model.SystemMetrics       `json:"latest,omitempty"`
-	Extensions   map[string]json.RawMessage `json:"extensions,omitempty"`
+	ID               string                     `json:"id"`
+	Name             string                     `json:"name"`
+	TokenHash        string                     `json:"-"`
+	TokenPrefix      string                     `json:"token_prefix"`
+	Hostname         string                     `json:"hostname"`
+	OS               string                     `json:"os"`
+	Arch             string                     `json:"arch"`
+	Kernel           string                     `json:"kernel"`
+	CPUCores         int                        `json:"cpu_cores"`
+	MemTotal         uint64                     `json:"mem_total"`
+	AgentVersion     string                     `json:"agent_version"`
+	Capabilities     []string                   `json:"capabilities"`
+	Status           string                     `json:"status"` // pending | online | offline
+	LastSeenAt       int64                      `json:"last_seen_at"`
+	MaintenanceUntil int64                      `json:"maintenance_until"`
+	Notes            string                     `json:"notes"`
+	Tags             []string                   `json:"tags"`
+	Uptime7d         *float64                   `json:"uptime_7d,omitempty"`
+	Uptime30d        *float64                   `json:"uptime_30d,omitempty"`
+	CreatedAt        int64                      `json:"created_at"`
+	UpdatedAt        int64                      `json:"updated_at"`
+	Latest           *model.SystemMetrics       `json:"latest,omitempty"`
+	Extensions       map[string]json.RawMessage `json:"extensions,omitempty"`
 }
 
 type MetricPoint struct {

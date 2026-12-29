@@ -15,13 +15,14 @@ func NewAgentRepo(db *sql.DB) *AgentRepo { return &AgentRepo{db: db} }
 
 func scanAgent(row interface{ Scan(dest ...any) error }) (*domain.Agent, error) {
 	var a domain.Agent
-	var capsRaw string
+	var capsRaw, tagsRaw string
 	var lastSeen sql.NullInt64
 	err := row.Scan(
 		&a.ID, &a.Name, &a.TokenHash, &a.TokenPrefix,
 		&a.Hostname, &a.OS, &a.Arch, &a.Kernel,
 		&a.CPUCores, &a.MemTotal, &a.AgentVersion, &capsRaw,
-		&a.Status, &lastSeen, &a.CreatedAt, &a.UpdatedAt,
+		&a.Status, &lastSeen, &a.MaintenanceUntil, &a.Notes, &tagsRaw,
+		&a.CreatedAt, &a.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -33,19 +34,29 @@ func scanAgent(row interface{ Scan(dest ...any) error }) (*domain.Agent, error) 
 	if a.Capabilities == nil {
 		a.Capabilities = []string{}
 	}
+	_ = json.Unmarshal([]byte(tagsRaw), &a.Tags)
+	if a.Tags == nil {
+		a.Tags = []string{}
+	}
 	return &a, nil
 }
 
-const agentCols = `id, name, token_hash, token_prefix, hostname, os, arch, kernel, cpu_cores, mem_total, agent_version, capabilities, status, last_seen_at, created_at, updated_at`
+const agentCols = `id, name, token_hash, token_prefix, hostname, os, arch, kernel, cpu_cores, mem_total, agent_version, capabilities, status, last_seen_at, maintenance_until, notes, tags, created_at, updated_at`
 
 func (r *AgentRepo) Create(ctx context.Context, a domain.Agent) error {
 	caps, _ := json.Marshal(a.Capabilities)
+	tags := a.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+	tagsJSON, _ := json.Marshal(tags)
 	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO agents (`+agentCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO agents (`+agentCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.Name, a.TokenHash, a.TokenPrefix,
 		a.Hostname, a.OS, a.Arch, a.Kernel,
 		a.CPUCores, a.MemTotal, a.AgentVersion, string(caps),
-		a.Status, nil, a.CreatedAt, a.UpdatedAt)
+		a.Status, nil, a.MaintenanceUntil, a.Notes, string(tagsJSON),
+		a.CreatedAt, a.UpdatedAt)
 	return err
 }
 
@@ -102,6 +113,40 @@ func (r *AgentRepo) SetStatus(ctx context.Context, id, status string, lastSeen i
 func (r *AgentRepo) Rename(ctx context.Context, id, name string, now int64) error {
 	_, err := r.db.ExecContext(ctx, `UPDATE agents SET name=?, updated_at=? WHERE id=?`, name, now, id)
 	return err
+}
+
+func (r *AgentRepo) UpdateProfile(ctx context.Context, id string, name *string, notes *string, tags *[]string, now int64) error {
+	if name != nil {
+		if _, err := r.db.ExecContext(ctx, `UPDATE agents SET name=?, updated_at=? WHERE id=?`, *name, now, id); err != nil {
+			return err
+		}
+	}
+	if notes != nil {
+		if _, err := r.db.ExecContext(ctx, `UPDATE agents SET notes=?, updated_at=? WHERE id=?`, *notes, now, id); err != nil {
+			return err
+		}
+	}
+	if tags != nil {
+		b, _ := json.Marshal(*tags)
+		if _, err := r.db.ExecContext(ctx, `UPDATE agents SET tags=?, updated_at=? WHERE id=?`, string(b), now, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *AgentRepo) SetMaintenance(ctx context.Context, id string, until, now int64) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE agents SET maintenance_until=?, updated_at=? WHERE id=?`, until, now, id)
+	return err
+}
+
+func (r *AgentRepo) GetMaintenanceUntil(ctx context.Context, id string) (int64, error) {
+	var until int64
+	err := r.db.QueryRowContext(ctx, `SELECT maintenance_until FROM agents WHERE id=?`, id).Scan(&until)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return until, err
 }
 
 func (r *AgentRepo) Delete(ctx context.Context, id string) error {

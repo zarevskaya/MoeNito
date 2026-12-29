@@ -16,13 +16,18 @@ import (
 )
 
 type AgentService struct {
-	agents  *repository.AgentRepo
-	metrics *repository.MetricsRepo
-	state   *hubstate.Registry
+	agents     *repository.AgentRepo
+	metrics    *repository.MetricsRepo
+	connEvents *repository.ConnEventRepo
+	state      *hubstate.Registry
 }
 
 func NewAgentService(agents *repository.AgentRepo, metrics *repository.MetricsRepo, state *hubstate.Registry) *AgentService {
 	return &AgentService{agents: agents, metrics: metrics, state: state}
+}
+
+func (s *AgentService) SetConnEvents(repo *repository.ConnEventRepo) {
+	s.connEvents = repo
 }
 
 type CreatedAgent struct {
@@ -97,6 +102,7 @@ func (s *AgentService) ListWithLatest(ctx context.Context) ([]domain.Agent, erro
 			}
 		}
 	}
+	s.attachUptimes(ctx, list)
 	return list, nil
 }
 
@@ -115,7 +121,68 @@ func (s *AgentService) Get(ctx context.Context, id string) (*domain.Agent, error
 	if s.state.IsOnline(a.ID) {
 		a.Status = "online"
 	}
+	slice := []domain.Agent{*a}
+	s.attachUptimes(ctx, slice)
+	*a = slice[0]
 	return a, nil
+}
+
+func (s *AgentService) attachUptimes(ctx context.Context, list []domain.Agent) {
+	if s.connEvents == nil || len(list) == 0 {
+		return
+	}
+	now := time.Now().Unix()
+	cut30 := now - 30*86400
+	cut7 := now - 7*86400
+	downtimes, err := s.connEvents.ListDowntimesSince(ctx, cut30)
+	if err != nil {
+		return
+	}
+	for i := range list {
+		ag := &list[i]
+		if ag.Status == "pending" || ag.CreatedAt <= 0 {
+			continue
+		}
+		intervals := append([]repository.DowntimeInterval(nil), downtimes[ag.ID]...)
+		if ag.Status == "offline" && ag.LastSeenAt > 0 && now > ag.LastSeenAt {
+			intervals = append(intervals, repository.DowntimeInterval{Start: ag.LastSeenAt, End: now})
+		}
+		u7 := calcUptimePct(ag.CreatedAt, cut7, now, intervals)
+		u30 := calcUptimePct(ag.CreatedAt, cut30, now, intervals)
+		ag.Uptime7d = &u7
+		ag.Uptime30d = &u30
+	}
+}
+
+func calcUptimePct(createdAt, winStart, now int64, intervals []repository.DowntimeInterval) float64 {
+	start := winStart
+	if createdAt > start {
+		start = createdAt
+	}
+	total := now - start
+	if total <= 0 {
+		return 100
+	}
+	var down int64
+	for _, iv := range intervals {
+		s := iv.Start
+		e := iv.End
+		if s < start {
+			s = start
+		}
+		if e > now {
+			e = now
+		}
+		if e > s {
+			down += e - s
+		}
+	}
+	if down >= total {
+		return 0
+	}
+	pct := float64(total-down) * 100.0 / float64(total)
+	// Arrondi au dixième
+	return float64(int64(pct*10+0.5)) / 10.0
 }
 
 func (s *AgentService) Rename(ctx context.Context, id, name string) error {
@@ -124,6 +191,66 @@ func (s *AgentService) Rename(ctx context.Context, id, name string) error {
 		return errors.New("nom invalide")
 	}
 	return s.agents.Rename(ctx, id, name, time.Now().Unix())
+}
+
+func (s *AgentService) UpdateProfile(ctx context.Context, id string, name *string, notes *string, tags *[]string) error {
+	if name != nil {
+		trimmed := strings.TrimSpace(*name)
+		if len(trimmed) < 1 || len(trimmed) > 64 {
+			return errors.New("le nom du serveur doit contenir entre 1 et 64 caractères")
+		}
+		name = &trimmed
+	}
+	if notes != nil {
+		trimmed := strings.TrimSpace(*notes)
+		if len(trimmed) > 2000 {
+			trimmed = trimmed[:2000]
+		}
+		notes = &trimmed
+	}
+	if tags != nil {
+		seen := make(map[string]struct{})
+		clean := make([]string, 0, len(*tags))
+		for _, t := range *tags {
+			t = strings.TrimSpace(t)
+			if t == "" {
+				continue
+			}
+			if len(t) > 24 {
+				t = t[:24]
+			}
+			low := strings.ToLower(t)
+			if _, ok := seen[low]; ok {
+				continue
+			}
+			seen[low] = struct{}{}
+			clean = append(clean, t)
+			if len(clean) >= 8 {
+				break
+			}
+		}
+		tags = &clean
+	}
+	return s.agents.UpdateProfile(ctx, id, name, notes, tags, time.Now().Unix())
+}
+
+func (s *AgentService) SetMaintenance(ctx context.Context, id string, durationMinutes int, untilTS int64) (int64, error) {
+	now := time.Now().Unix()
+	var until int64
+	if untilTS > 0 {
+		until = untilTS
+	} else if durationMinutes > 0 {
+		if durationMinutes > 7*24*60 {
+			durationMinutes = 7 * 24 * 60
+		}
+		until = now + int64(durationMinutes)*60
+	} else {
+		until = 0
+	}
+	if err := s.agents.SetMaintenance(ctx, id, until, now); err != nil {
+		return 0, err
+	}
+	return until, nil
 }
 
 func (s *AgentService) Delete(ctx context.Context, id string) error {

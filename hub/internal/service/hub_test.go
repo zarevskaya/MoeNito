@@ -211,3 +211,71 @@ func TestAlertRuleUpdateAndHistoryManagement(t *testing.T) {
 		t.Fatalf("expected 0 events after purge, got %+v", counts)
 	}
 }
+
+func TestAgentMaintenanceNotesTagsAndUptime(t *testing.T) {
+	_, _, agents, metrics, alerts := setupTestDB(t)
+	state := hubstate.NewRegistry()
+	agentSvc := service.NewAgentService(agents, metrics, state)
+	alertSvc := service.NewAlertService(alerts, agents, nil)
+	ingestSvc := service.NewIngestService(agents, metrics, alertSvc, state, nil)
+	ctx := context.Background()
+
+	created, err := agentSvc.Create(ctx, "NAS-Main", "wss://hub/ws/agent", "0.9.3")
+	if err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	ag, err := ingestSvc.AuthenticateAgent(ctx, &protocol.HelloPayload{
+		Token:        created.Token,
+		Hostname:     "nas-main",
+		OS:           "linux",
+		Arch:         "amd64",
+		CPUCores:     4,
+		MemTotal:     8 << 30,
+		Capabilities: []string{"system"},
+	})
+	if err != nil || ag == nil {
+		t.Fatalf("auth agent: %v", err)
+	}
+
+	notes := "OMV7 · 192.168.1.36"
+	tags := []string{"NAS", "Prod", "nas"} // "nas" doublon doit être dédupliqué
+	if err := agentSvc.UpdateProfile(ctx, ag.ID, nil, &notes, &tags); err != nil {
+		t.Fatalf("update profile: %v", err)
+	}
+	fetched, err := agentSvc.Get(ctx, ag.ID)
+	if err != nil || fetched == nil || fetched.Notes != notes || len(fetched.Tags) != 2 {
+		t.Fatalf("unexpected profile: %+v (err=%v)", fetched, err)
+	}
+
+	// Crée une règle CPU > 80% pendant 0s puis active le mode maintenance 60 min
+	if _, err := alertSvc.CreateRule(ctx, nil, "cpu_pct", "gt", 80, 0); err != nil {
+		t.Fatalf("create rule: %v", err)
+	}
+	until, err := agentSvc.SetMaintenance(ctx, ag.ID, 60, 0)
+	if err != nil || until <= time.Now().Unix() {
+		t.Fatalf("set maintenance failed: until=%d err=%v", until, err)
+	}
+	if err := ingestSvc.HandleMetrics(ctx, *ag, time.Now().Unix(), &protocol.MetricsPayload{
+		System: model.SystemMetrics{CPUPct: 98, MemPct: 50, DiskUsedPct: 40},
+	}); err != nil {
+		t.Fatalf("handle metrics during maintenance: %v", err)
+	}
+	evs, _ := alertSvc.ListEvents(ctx, 10)
+	if len(evs) != 0 {
+		t.Fatalf("expected 0 alerts during maintenance, got %d", len(evs))
+	}
+
+	// Désactive le mode maintenance -> l'alerte doit se déclencher
+	if _, err := agentSvc.SetMaintenance(ctx, ag.ID, 0, 0); err != nil {
+		t.Fatalf("disable maintenance: %v", err)
+	}
+	if err := ingestSvc.HandleMetrics(ctx, *ag, time.Now().Unix(), &protocol.MetricsPayload{
+		System: model.SystemMetrics{CPUPct: 98, MemPct: 50, DiskUsedPct: 40},
+	}); err != nil {
+		t.Fatalf("handle metrics after maintenance: %v", err)
+	}
+	evs, _ = alertSvc.ListEvents(ctx, 10)
+	if len(evs) != 1 || evs[0].State != "firing" {
+		t.Fatalf("expected 1 firing alert after maintenance, got %+v", evs)
+	}
+}

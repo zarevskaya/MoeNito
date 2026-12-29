@@ -16,15 +16,17 @@ import {
   X,
 } from 'lucide-react';
 import { api, type Agent } from '../lib/api';
-import { fmtAgo, fmtBytes } from '../lib/format';
+import { fmtAgo, fmtBytes, isVersionOutdated } from '../lib/format';
 import { Badge, Button, Card, Input } from '../components/ui/Primitives';
 
 export function NodesPage({
   agents,
+  hubVersion,
   onChanged,
   onSelectAgent,
 }: {
   agents: Agent[];
+  hubVersion?: string;
   onChanged: () => void;
   onSelectAgent?: (id: string) => void;
 }) {
@@ -306,9 +308,19 @@ export function NodesPage({
                     </div>
 
                     {a.agent_version && (
-                      <span className="shrink-0 rounded-md bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 px-2 py-0.5 text-[11px] font-mono text-zinc-500">
-                        v{a.agent_version}
-                      </span>
+                      <div className="shrink-0 flex items-center gap-1.5">
+                        {a.maintenance_until && a.maintenance_until > Math.floor(Date.now() / 1000) ? (
+                          <Badge tone="warn">Silence</Badge>
+                        ) : null}
+                        {isVersionOutdated(a.agent_version, hubVersion) && (
+                          <Badge tone="warn" >
+                            MAJ v{hubVersion?.replace(/^v/i, '')}
+                          </Badge>
+                        )}
+                        <span className="rounded-md bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 px-2 py-0.5 text-[11px] font-mono text-zinc-500">
+                          v{a.agent_version}
+                        </span>
+                      </div>
                     )}
                   </div>
 

@@ -5,6 +5,7 @@ import {
   ArrowUpCircle,
   ArrowUpDown,
   Bell,
+  BellOff,
   CheckCircle2,
   Columns3,
   Cpu,
@@ -30,7 +31,7 @@ import {
 } from 'lucide-react';
 import type { Agent, SecurityModulesConfig } from '../lib/api';
 import type { ActiveOSJobState } from '../components/OSJobModal';
-import { fmtBps, fmtBytes, fmtPct, fmtTemp, fmtUptime } from '../lib/format';
+import { fmtBps, fmtBytes, fmtPct, fmtTemp, fmtUptime, isVersionOutdated } from '../lib/format';
 import { Badge, Button, Card, Input, ProgressBar } from '../components/ui/Primitives';
 
 type SortKey = 'name' | 'cpu' | 'mem' | 'disk' | 'net' | 'temp' | 'uptime';
@@ -102,6 +103,7 @@ function MeterCell({ value, sub }: { value: number; sub?: string }) {
 
 export function DashboardPage({
   agents,
+  hubVersion,
   jobsByAgent,
   securityConfig,
   firingCount,
@@ -118,6 +120,7 @@ export function DashboardPage({
   onOpenJobModal,
 }: {
   agents: Agent[];
+  hubVersion?: string;
   jobsByAgent: Record<string, ActiveOSJobState>;
   securityConfig: SecurityModulesConfig;
   firingCount: number;
@@ -135,6 +138,7 @@ export function DashboardPage({
 }) {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [tagFilter, setTagFilter] = useState<string>('');
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem('moenito.dashboard.view');
     return saved === 'grid' ? 'grid' : 'table';
@@ -205,16 +209,27 @@ export function DashboardPage({
     securityConfig.security_enabled &&
     (securityConfig.security_fail2ban || securityConfig.security_firewall || securityConfig.security_ports);
 
+  const allTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const a of agents) {
+      for (const t of a.tags || []) set.add(t);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'fr', { sensitivity: 'base' }));
+  }, [agents]);
+
   const filteredAgents = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = agents.filter((a) => {
       if (statusFilter === 'online' && a.status !== 'online') return false;
       if (statusFilter === 'offline' && a.status === 'online') return false;
+      if (tagFilter && !(a.tags || []).includes(tagFilter)) return false;
       if (!q) return true;
       return (
         a.name.toLowerCase().includes(q) ||
         (a.hostname || '').toLowerCase().includes(q) ||
-        (a.os || '').toLowerCase().includes(q)
+        (a.os || '').toLowerCase().includes(q) ||
+        (a.notes || '').toLowerCase().includes(q) ||
+        (a.tags || []).some((t) => t.toLowerCase().includes(q))
       );
     });
 
@@ -553,6 +568,35 @@ export function DashboardPage({
                   </button>
                 ))}
               </div>
+              {allTags.length > 0 && (
+                <div className="inline-flex items-center gap-1 flex-wrap text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setTagFilter('')}
+                    className={`px-2 py-1 rounded-md border transition ${
+                      tagFilter === ''
+                        ? 'bg-violet-600 text-white border-violet-600 font-medium'
+                        : 'border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    Tous tags
+                  </button>
+                  {allTags.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setTagFilter(tagFilter === t ? '' : t)}
+                      className={`px-2 py-1 rounded-md border transition ${
+                        tagFilter === t
+                          ? 'bg-violet-600 text-white border-violet-600 font-medium'
+                          : 'border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
+                      }`}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -706,8 +750,26 @@ export function DashboardPage({
                               <div className="flex items-center gap-2.5 min-w-[140px]">
                                 <span className={`h-2 w-2 rounded-full shrink-0 ${dot}`} />
                                 <div className="min-w-0">
-                                  <div className="font-semibold text-sm text-zinc-900 dark:text-zinc-100 truncate">
-                                    {a.name}
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="font-semibold text-sm text-zinc-900 dark:text-zinc-100 truncate">
+                                      {a.name}
+                                    </span>
+                                    {a.maintenance_until && a.maintenance_until > Math.floor(Date.now() / 1000) ? (
+                                      <span title="Mode maintenance (alertes en silence)" className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                                        <BellOff className="h-2.5 w-2.5" />
+                                        Silence
+                                      </span>
+                                    ) : null}
+                                    {isVersionOutdated(a.agent_version, hubVersion) && (
+                                      <span title={`Agent v${a.agent_version} < Hub v${hubVersion}`} className="rounded px-1.5 py-0.5 text-[10px] font-medium bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                                        MAJ
+                                      </span>
+                                    )}
+                                    {(a.tags || []).slice(0, 2).map((t) => (
+                                      <span key={t} className="rounded px-1.5 py-0.5 text-[10px] bg-violet-500/10 text-violet-600 dark:text-violet-300">
+                                        {t}
+                                      </span>
+                                    ))}
                                   </div>
                                   <div className="text-[11px] text-zinc-500 truncate">
                                     {a.hostname || 'En attente'}{a.os ? ` · ${a.os}` : ''}

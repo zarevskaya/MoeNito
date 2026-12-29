@@ -4,7 +4,9 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowUpCircle,
+  BellOff,
   Box,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -14,6 +16,7 @@ import {
   HardDrive,
   History,
   Lock,
+  Pencil,
   ScrollText,
   ServerCog,
   Settings2,
@@ -21,7 +24,10 @@ import {
   ShieldAlert,
   ShieldCheck,
   ShieldOff,
+  StickyNote,
+  Tag,
   Thermometer,
+  X,
 } from 'lucide-react';
 import {
   api,
@@ -32,10 +38,10 @@ import {
   type OSUpdateJob,
   type SecurityModulesConfig,
 } from '../lib/api';
-import { fmtAgo, fmtBytes, fmtPct, fmtTemp, fmtUptime } from '../lib/format';
+import { fmtAgo, fmtBytes, fmtDateTime, fmtPct, fmtTemp, fmtUptime, isVersionOutdated } from '../lib/format';
 import { MetricCharts } from '../components/charts/MetricCharts';
 import { Fail2banModal } from '../components/Fail2banModal';
-import { Badge, Button, Card, ProgressBar } from '../components/ui/Primitives';
+import { Badge, Button, Card, Input, ProgressBar } from '../components/ui/Primitives';
 
 const RANGES = [
   { key: '1h', label: '1h' },
@@ -46,15 +52,19 @@ const RANGES = [
 
 export function ServerDetailPage({
   agent,
+  hubVersion,
   securityConfig,
   onBack,
+  onAgentUpdated,
   onOpenUpdates,
   onOpenLogs,
   onConfigureFail2ban,
 }: {
   agent: Agent;
+  hubVersion?: string;
   securityConfig: SecurityModulesConfig;
   onBack: () => void;
+  onAgentUpdated?: () => void;
   onOpenUpdates?: () => void;
   onOpenLogs?: () => void;
   onConfigureFail2ban?: (agent: Agent, params: Fail2banConfigParams) => Promise<{ ok: boolean; error?: string }>;
@@ -71,6 +81,51 @@ export function ServerDetailPage({
   const [f2bModalOpen, setF2bModalOpen] = useState(false);
   const [f2bBusy, setF2bBusy] = useState(false);
   const [f2bError, setF2bError] = useState('');
+  const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const [snoozeBusy, setSnoozeBusy] = useState(false);
+  const [editingMeta, setEditingMeta] = useState(false);
+  const [notesDraft, setNotesDraft] = useState(agent.notes || '');
+  const [tagsDraft, setTagsDraft] = useState((agent.tags || []).join(', '));
+  const [metaBusy, setMetaBusy] = useState(false);
+
+  useEffect(() => {
+    setNotesDraft(agent.notes || '');
+    setTagsDraft((agent.tags || []).join(', '));
+  }, [agent.id, agent.notes, agent.tags]);
+
+  const inMaintenance = Boolean(agent.maintenance_until && agent.maintenance_until > Math.floor(Date.now() / 1000));
+  const outdated = isVersionOutdated(agent.agent_version, hubVersion);
+
+  const setMaintenance = async (durationMinutes: number) => {
+    setSnoozeBusy(true);
+    try {
+      await api.setAgentMaintenance(agent.id, { duration_minutes: durationMinutes });
+      setSnoozeOpen(false);
+      onAgentUpdated?.();
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Impossible de modifier le mode maintenance');
+    } finally {
+      setSnoozeBusy(false);
+    }
+  };
+
+  const saveMeta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMetaBusy(true);
+    try {
+      const tags = tagsDraft
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      await api.updateAgentProfile(agent.id, { notes: notesDraft, tags });
+      setEditingMeta(false);
+      onAgentUpdated?.();
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Impossible d’enregistrer les notes et tags');
+    } finally {
+      setMetaBusy(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -110,19 +165,70 @@ export function ServerDetailPage({
             Retour
           </Button>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight truncate">{agent.name}</h1>
               <Badge tone={agent.status === 'online' ? 'ok' : 'err'}>
                 {agent.status === 'online' ? 'En ligne' : 'Hors ligne'}
               </Badge>
+              {inMaintenance && (
+                <Badge tone="warn">
+                  <BellOff className="h-3 w-3" />
+                  Silence jusqu’à {fmtDateTime(agent.maintenance_until)}
+                </Badge>
+              )}
+              {outdated && (
+                <Badge tone="warn">
+                  Agent v{agent.agent_version} → v{hubVersion?.replace(/^v/i, '')}
+                </Badge>
+              )}
+              {agent.uptime_7d !== undefined && (
+                <Badge tone={agent.uptime_7d >= 99 ? 'ok' : agent.uptime_7d >= 95 ? 'warn' : 'err'}>
+                  Dispo 7j : {agent.uptime_7d.toFixed(1).replace('.', ',')} %
+                  {agent.uptime_30d !== undefined ? ` · 30j : ${agent.uptime_30d.toFixed(1).replace('.', ',')} %` : ''}
+                </Badge>
+              )}
             </div>
-            <p className="text-xs text-zinc-500 truncate">
+            <p className="text-xs text-zinc-500 truncate mt-0.5">
               {agent.hostname} · {agent.os} ({agent.arch}) · {agent.cpu_cores} cœurs · Uptime {fmtUptime(m?.uptime_sec)}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="relative">
+            {inMaintenance ? (
+              <Button variant="default" size="sm" disabled={snoozeBusy} onClick={() => void setMaintenance(0)}>
+                <BellOff className="h-3.5 w-3.5 text-amber-500" />
+                Arrêter le silence
+              </Button>
+            ) : (
+              <>
+                <Button variant="default" size="sm" disabled={snoozeBusy} onClick={() => setSnoozeOpen((v) => !v)}>
+                  <BellOff className="h-3.5 w-3.5 text-zinc-500" />
+                  Silence
+                </Button>
+                {snoozeOpen && (
+                  <div className="absolute right-0 mt-1.5 w-44 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-lg p-1.5 z-20 space-y-1 text-xs">
+                    {[
+                      { min: 30, label: '30 minutes' },
+                      { min: 120, label: '2 heures' },
+                      { min: 480, label: '8 heures' },
+                      { min: 1440, label: '24 heures' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.min}
+                        type="button"
+                        onClick={() => void setMaintenance(opt.min)}
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 transition"
+                      >
+                        Mettre en silence {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
           {onOpenLogs && (
             <Button variant="default" size="sm" onClick={onOpenLogs}>
               <ScrollText className="h-4 w-4 text-violet-500" />
@@ -153,6 +259,63 @@ export function ServerDetailPage({
           Impossible de rafraîchir les métriques : {loadError}
         </div>
       )}
+
+      {/* Notes & Tags */}
+      <Card className="p-4">
+        {editingMeta ? (
+          <form onSubmit={saveMeta} className="space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-zinc-500 mb-1">Tags (séparés par des virgules, ex. NAS, Prod, Media)</label>
+                <Input
+                  value={tagsDraft}
+                  onChange={(e) => setTagsDraft(e.target.value)}
+                  placeholder="NAS, Prod, Homelab"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-zinc-500 mb-1">Notes / mémo (rôle, IP, matériel, lien utile…)</label>
+                <Input
+                  value={notesDraft}
+                  onChange={(e) => setNotesDraft(e.target.value)}
+                  placeholder="Ex. Serveur média 192.168.1.40 — Proxmox CT 104"
+                />
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <Button type="button" size="sm" variant="ghost" onClick={() => setEditingMeta(false)}>
+                <X className="h-3.5 w-3.5" />
+                Annuler
+              </Button>
+              <Button type="submit" size="sm" variant="primary" disabled={metaBusy}>
+                <Check className="h-3.5 w-3.5" />
+                Enregistrer
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
+              <StickyNote className="h-4 w-4 text-violet-500 shrink-0" />
+              {(agent.tags || []).map((t) => (
+                <Badge key={t} tone="accent">
+                  <Tag className="h-2.5 w-2.5" />
+                  {t}
+                </Badge>
+              ))}
+              {agent.notes ? (
+                <span className="text-zinc-600 dark:text-zinc-300">{agent.notes}</span>
+              ) : (agent.tags || []).length === 0 ? (
+                <span className="text-zinc-500">Aucun tag ni note pour ce serveur.</span>
+              ) : null}
+            </div>
+            <Button size="sm" variant="ghost" onClick={() => setEditingMeta(true)}>
+              <Pencil className="h-3.5 w-3.5" />
+              {agent.notes || (agent.tags || []).length > 0 ? 'Modifier' : 'Ajouter notes / tags'}
+            </Button>
+          </div>
+        )}
+      </Card>
 
       <MetricCharts points={points} range={range} />
 

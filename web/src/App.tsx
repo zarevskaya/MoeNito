@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   api,
   type Agent,
@@ -15,13 +15,14 @@ import { useLiveStream, type LiveMetricsEvent, type OSJobLogEvent, type OSJobRes
 import { AppShell, type NavKey } from './components/layout/AppShell';
 import { OSJobModal, RebootConfirmModal, type ActiveOSJobState } from './components/OSJobModal';
 import { AuthPage } from './pages/AuthPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { ServerDetailPage } from './pages/ServerDetailPage';
-import { UpdatesPage } from './pages/UpdatesPage';
-import { NodesPage } from './pages/NodesPage';
-import { LogsPage } from './pages/LogsPage';
-import { AlertsPage } from './pages/AlertsPage';
-import { SettingsPage } from './pages/SettingsPage';
+
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const ServerDetailPage = lazy(() => import('./pages/ServerDetailPage').then((m) => ({ default: m.ServerDetailPage })));
+const UpdatesPage = lazy(() => import('./pages/UpdatesPage').then((m) => ({ default: m.UpdatesPage })));
+const NodesPage = lazy(() => import('./pages/NodesPage').then((m) => ({ default: m.NodesPage })));
+const LogsPage = lazy(() => import('./pages/LogsPage').then((m) => ({ default: m.LogsPage })));
+const AlertsPage = lazy(() => import('./pages/AlertsPage').then((m) => ({ default: m.AlertsPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 export function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
@@ -487,82 +488,88 @@ export function App() {
       firingCount={firingCount}
       updatesCount={updatesCount}
     >
-      {selectedAgent ? (
-        <ServerDetailPage
-          agent={selectedAgent}
-          securityConfig={securityConfig}
-          onBack={() => setSelectedAgentId(null)}
-          onOpenUpdates={() => {
-            setSelectedAgentId(null);
-            setNav('updates');
-          }}
-          onOpenLogs={() => {
-            setLogsAgentId(selectedAgent.id);
-            setSelectedAgentId(null);
-            setNav('logs');
-          }}
-          onConfigureFail2ban={configureFail2ban}
-        />
-      ) : nav === 'dashboard' ? (
-        <DashboardPage
-          agents={agents}
-          jobsByAgent={jobsByAgent}
-          securityConfig={securityConfig}
-          firingCount={firingCount}
-          activeChannelsCount={activeChannelsCount}
-          onSelectAgent={(id) => setSelectedAgentId(id)}
-          onAddNode={() => setNav('nodes')}
-          onOpenUpdates={() => setNav('updates')}
-          onOpenAlerts={() => setNav('alerts')}
-          onOpenSettings={() => setNav('settings')}
-          onCheckAll={() => void checkAllOS()}
-          onUpgradeAll={() => void upgradeAllOS()}
-          onStartAction={(ag, action, open) => void startOSAction(ag, action, open)}
-          onRequestReboot={(ag) => setRebootConfirm(ag)}
-          onOpenJobModal={(id) => setModalJobAgentId(id)}
-        />
-      ) : nav === 'updates' ? (
-        <UpdatesPage
-          agents={agents}
-          jobsByAgent={jobsByAgent}
-          errorMsg={osError}
-          onClearError={() => setOSError('')}
-          rebootingAgent={rebootingAgent}
-          onClearRebooting={() => setRebootingAgent(null)}
-          onStartAction={(ag, action, open) => void startOSAction(ag, action, open)}
-          onCheckAll={() => void checkAllOS()}
-          onUpgradeAll={() => void upgradeAllOS()}
-          onRequestReboot={(ag) => setRebootConfirm(ag)}
-          onOpenJobModal={(id) => setModalJobAgentId(id)}
-        />
-      ) : nav === 'nodes' ? (
-        <NodesPage
-          agents={agents}
-          onChanged={loadAgents}
-          onSelectAgent={(id) => setSelectedAgentId(id)}
-        />
-      ) : nav === 'logs' ? (
-        <LogsPage
-          agents={agents}
-          initialAgentId={logsAgentId}
-          onSelectAgentForLogs={(id) => setLogsAgentId(id)}
-        />
-      ) : nav === 'alerts' ? (
-        <AlertsPage agents={agents} onRefresh={loadFiring} />
-      ) : (
-        <SettingsPage
-          uiPrefs={uiPrefs}
-          onUIPrefsChange={setUIPrefs}
-          securityConfig={securityConfig}
-          onSecurityConfigChange={setSecurityConfig}
-          onConfigImported={() => {
-            void loadAgents();
-            void loadSettings();
-            void loadFiring();
-          }}
-          version={auth.version || '0.9.3'}
-        />
-      )}
+      <Suspense fallback={<div className="py-16 text-center text-xs text-zinc-500">Chargement…</div>}>
+        {selectedAgent ? (
+          <ServerDetailPage
+            agent={selectedAgent}
+            hubVersion={auth.version}
+            securityConfig={securityConfig}
+            onBack={() => setSelectedAgentId(null)}
+            onAgentUpdated={() => void loadAgents()}
+            onOpenUpdates={() => {
+              setSelectedAgentId(null);
+              setNav('updates');
+            }}
+            onOpenLogs={() => {
+              setLogsAgentId(selectedAgent.id);
+              setSelectedAgentId(null);
+              setNav('logs');
+            }}
+            onConfigureFail2ban={configureFail2ban}
+          />
+        ) : nav === 'dashboard' ? (
+          <DashboardPage
+            agents={agents}
+            hubVersion={auth.version}
+            jobsByAgent={jobsByAgent}
+            securityConfig={securityConfig}
+            firingCount={firingCount}
+            activeChannelsCount={activeChannelsCount}
+            onSelectAgent={(id) => setSelectedAgentId(id)}
+            onAddNode={() => setNav('nodes')}
+            onOpenUpdates={() => setNav('updates')}
+            onOpenAlerts={() => setNav('alerts')}
+            onOpenSettings={() => setNav('settings')}
+            onCheckAll={() => void checkAllOS()}
+            onUpgradeAll={() => void upgradeAllOS()}
+            onStartAction={(ag, action, open) => void startOSAction(ag, action, open)}
+            onRequestReboot={(ag) => setRebootConfirm(ag)}
+            onOpenJobModal={(id) => setModalJobAgentId(id)}
+          />
+        ) : nav === 'updates' ? (
+          <UpdatesPage
+            agents={agents}
+            jobsByAgent={jobsByAgent}
+            errorMsg={osError}
+            onClearError={() => setOSError('')}
+            rebootingAgent={rebootingAgent}
+            onClearRebooting={() => setRebootingAgent(null)}
+            onStartAction={(ag, action, open) => void startOSAction(ag, action, open)}
+            onCheckAll={() => void checkAllOS()}
+            onUpgradeAll={() => void upgradeAllOS()}
+            onRequestReboot={(ag) => setRebootConfirm(ag)}
+            onOpenJobModal={(id) => setModalJobAgentId(id)}
+          />
+        ) : nav === 'nodes' ? (
+          <NodesPage
+            agents={agents}
+            hubVersion={auth.version}
+            onChanged={loadAgents}
+            onSelectAgent={(id) => setSelectedAgentId(id)}
+          />
+        ) : nav === 'logs' ? (
+          <LogsPage
+            agents={agents}
+            initialAgentId={logsAgentId}
+            onSelectAgentForLogs={(id) => setLogsAgentId(id)}
+          />
+        ) : nav === 'alerts' ? (
+          <AlertsPage agents={agents} onRefresh={loadFiring} />
+        ) : (
+          <SettingsPage
+            uiPrefs={uiPrefs}
+            onUIPrefsChange={setUIPrefs}
+            securityConfig={securityConfig}
+            onSecurityConfigChange={setSecurityConfig}
+            onConfigImported={() => {
+              void loadAgents();
+              void loadSettings();
+              void loadFiring();
+            }}
+            version={auth.version || '0.9.4'}
+          />
+        )}
+      </Suspense>
 
       {modalJob && (
         <OSJobModal
