@@ -30,6 +30,7 @@ export function App() {
   const [nav, setNav] = useState<NavKey>('dashboard');
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [logsAgentId, setLogsAgentId] = useState<string | null>(null);
+  const [alertsTarget, setAlertsTarget] = useState<string | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [firingCount, setFiringCount] = useState(0);
   const [activeChannelsCount, setActiveChannelsCount] = useState(0);
@@ -506,6 +507,11 @@ export function App() {
               setSelectedAgentId(null);
               setNav('logs');
             }}
+            onOpenAlerts={() => {
+              setAlertsTarget(selectedAgent.id);
+              setSelectedAgentId(null);
+              setNav('alerts');
+            }}
             onConfigureFail2ban={configureFail2ban}
           />
         ) : nav === 'dashboard' ? (
@@ -555,9 +561,14 @@ export function App() {
             onSelectAgentForLogs={(id) => setLogsAgentId(id)}
           />
         ) : nav === 'alerts' ? (
-          <AlertsPage agents={agents} onRefresh={loadFiring} />
+          <AlertsPage agents={agents} initialTarget={alertsTarget} onRefresh={loadFiring} />
         ) : nav === 'probes' ? (
-          <ProbesPage onOpenAlerts={() => setNav('alerts')} />
+          <ProbesPage
+            onOpenAlerts={() => {
+              setAlertsTarget('probes:all');
+              setNav('alerts');
+            }}
+          />
         ) : (
           <SettingsPage
             uiPrefs={uiPrefs}
@@ -569,7 +580,7 @@ export function App() {
               void loadSettings();
               void loadFiring();
             }}
-            version={auth.version || '1.0.4'}
+            version={auth.version || '1.0.5'}
           />
         )}
       </Suspense>

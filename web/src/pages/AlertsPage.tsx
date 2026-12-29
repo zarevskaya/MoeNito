@@ -1,32 +1,226 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Bell, Check, CheckCircle2, ChevronDown, Clock, Filter, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bell,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Copy,
+  Filter,
+  Globe,
+  RotateCcw,
+  Search,
+  Server,
+  Tag,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { api, type Agent, type AlertEvent, type AlertEventCounts, type AlertRule, type HTTPProbe } from '../lib/api';
 import { fmtAgo, fmtDateTime, fmtDuration } from '../lib/format';
 import { Badge, Button, Card, Input, Select } from '../components/ui/Primitives';
 
-const SERVER_METRICS: Record<string, string> = {
-  cpu_pct: 'CPU (%)',
-  mem_pct: 'RAM (%)',
-  disk_used_pct: 'Disque (%)',
-  load_1: 'Load Average (1m)',
-  temp_max: 'Température max (°C)',
-  offline: 'Serveur hors ligne',
-  docker_unhealthy: 'Conteneurs Docker arrêtés / unhealthy',
-  os_security_updates: 'Mises à jour de sécurité OS',
-  os_reboot_required: 'Redémarrage système requis',
-  fail2ban_down: 'Fail2ban inactif ou absent',
-};
+interface MetricDef {
+  key: AlertRule['metric'];
+  label: string;
+  desc: string;
+  unit: string;
+  binary?: boolean;
+  fixedOp?: AlertRule['operator'];
+  defaultOp: AlertRule['operator'];
+  defaultThreshold: number;
+  defaultForSec: number;
+  defaultSeverity: 'auto' | 'warning' | 'critical';
+  step?: string;
+  min?: number;
+  max?: number;
+}
 
-const PROBE_METRICS: Record<string, string> = {
-  probe_down: 'Sonde HTTP indisponible (Down)',
-  probe_latency_ms: 'Latence sonde HTTP (ms)',
-  probe_tls_expiry: 'Expiration certificat SSL (jours)',
-};
+const SERVER_METRIC_DEFS: MetricDef[] = [
+  {
+    key: 'offline',
+    label: 'Serveur hors ligne',
+    desc: 'Alerte lorsque l’agent ne répond plus',
+    unit: '',
+    binary: true,
+    defaultOp: 'gt',
+    defaultThreshold: 0,
+    defaultForSec: 60,
+    defaultSeverity: 'critical',
+  },
+  {
+    key: 'cpu_pct',
+    label: 'CPU',
+    desc: 'Utilisation processeur globale',
+    unit: '%',
+    defaultOp: 'gt',
+    defaultThreshold: 90,
+    defaultForSec: 300,
+    defaultSeverity: 'auto',
+    step: '1',
+    min: 1,
+    max: 100,
+  },
+  {
+    key: 'mem_pct',
+    label: 'Mémoire (RAM)',
+    desc: 'Pourcentage de RAM utilisée',
+    unit: '%',
+    defaultOp: 'gt',
+    defaultThreshold: 90,
+    defaultForSec: 300,
+    defaultSeverity: 'auto',
+    step: '1',
+    min: 1,
+    max: 100,
+  },
+  {
+    key: 'disk_used_pct',
+    label: 'Disque',
+    desc: 'Espace disque occupé (partition la plus pleine)',
+    unit: '%',
+    defaultOp: 'gt',
+    defaultThreshold: 85,
+    defaultForSec: 300,
+    defaultSeverity: 'auto',
+    step: '1',
+    min: 1,
+    max: 100,
+  },
+  {
+    key: 'temp_max',
+    label: 'Température max',
+    desc: 'Sonde thermique la plus élevée',
+    unit: '°C',
+    defaultOp: 'gt',
+    defaultThreshold: 80,
+    defaultForSec: 120,
+    defaultSeverity: 'auto',
+    step: '1',
+    min: 20,
+    max: 150,
+  },
+  {
+    key: 'load_1',
+    label: 'Load Average (1m)',
+    desc: 'Charge système sur la dernière minute',
+    unit: '',
+    defaultOp: 'gt',
+    defaultThreshold: 4,
+    defaultForSec: 300,
+    defaultSeverity: 'auto',
+    step: '0.5',
+    min: 0.1,
+    max: 256,
+  },
+  {
+    key: 'docker_unhealthy',
+    label: 'Conteneurs Docker',
+    desc: 'Conteneurs arrêtés ou en état unhealthy',
+    unit: '',
+    fixedOp: 'gt',
+    defaultOp: 'gt',
+    defaultThreshold: 0,
+    defaultForSec: 120,
+    defaultSeverity: 'auto',
+    step: '1',
+    min: 0,
+    max: 500,
+  },
+  {
+    key: 'os_security_updates',
+    label: 'MAJ de sécurité OS',
+    desc: 'Paquets de sécurité en attente d’installation',
+    unit: '',
+    fixedOp: 'gt',
+    defaultOp: 'gt',
+    defaultThreshold: 0,
+    defaultForSec: 0,
+    defaultSeverity: 'warning',
+    step: '1',
+    min: 0,
+    max: 500,
+  },
+  {
+    key: 'os_reboot_required',
+    label: 'Redémarrage requis',
+    desc: 'Le système demande un redémarrage (noyau / libs)',
+    unit: '',
+    binary: true,
+    defaultOp: 'gt',
+    defaultThreshold: 0,
+    defaultForSec: 0,
+    defaultSeverity: 'warning',
+  },
+  {
+    key: 'fail2ban_down',
+    label: 'Fail2ban inactif',
+    desc: 'Service Fail2ban arrêté ou absent',
+    unit: '',
+    binary: true,
+    defaultOp: 'gt',
+    defaultThreshold: 0,
+    defaultForSec: 60,
+    defaultSeverity: 'critical',
+  },
+];
 
-const METRICS: Record<AlertRule['metric'], string> = {
-  ...SERVER_METRICS,
-  ...PROBE_METRICS,
-} as Record<AlertRule['metric'], string>;
+const PROBE_METRIC_DEFS: MetricDef[] = [
+  {
+    key: 'probe_down',
+    label: 'Service indisponible (Down)',
+    desc: 'Timeout, erreur réseau ou mauvais code HTTP',
+    unit: '',
+    binary: true,
+    defaultOp: 'gt',
+    defaultThreshold: 0,
+    defaultForSec: 60,
+    defaultSeverity: 'critical',
+  },
+  {
+    key: 'probe_latency_ms',
+    label: 'Latence HTTP',
+    desc: 'Temps de réponse supérieur au seuil',
+    unit: 'ms',
+    defaultOp: 'gt',
+    defaultThreshold: 1000,
+    defaultForSec: 120,
+    defaultSeverity: 'warning',
+    step: '50',
+    min: 10,
+    max: 60000,
+  },
+  {
+    key: 'probe_tls_expiry',
+    label: 'Expiration certificat SSL',
+    desc: 'Jours restants avant expiration du certificat TLS',
+    unit: 'j',
+    defaultOp: 'lte',
+    defaultThreshold: 14,
+    defaultForSec: 0,
+    defaultSeverity: 'auto',
+    step: '1',
+    min: 1,
+    max: 365,
+  },
+];
+
+const ALL_METRIC_LABELS: Record<string, string> = Object.fromEntries(
+  [...SERVER_METRIC_DEFS, ...PROBE_METRIC_DEFS].map((m) => [m.key, m.label]),
+);
+
+const PROBE_METRIC_SET = new Set<AlertRule['metric']>(PROBE_METRIC_DEFS.map((m) => m.key));
+
+const DURATION_PRESETS = [
+  { value: 0, label: 'Immédiat' },
+  { value: 30, label: '30 s' },
+  { value: 60, label: '1 min' },
+  { value: 120, label: '2 min' },
+  { value: 300, label: '5 min' },
+  { value: 600, label: '10 min' },
+  { value: 900, label: '15 min' },
+  { value: 1800, label: '30 min' },
+  { value: 3600, label: '1 h' },
+];
 
 const OPERATORS: Record<AlertRule['operator'], string> = {
   gt: '>',
@@ -35,9 +229,6 @@ const OPERATORS: Record<AlertRule['operator'], string> = {
   lte: '≤',
 };
 
-const BINARY_METRICS = new Set<AlertRule['metric']>(['offline', 'os_reboot_required', 'fail2ban_down', 'probe_down']);
-const FIXED_GT_METRICS = new Set<AlertRule['metric']>(['docker_unhealthy', 'os_security_updates']);
-const PROBE_METRIC_SET = new Set<AlertRule['metric']>(['probe_down', 'probe_latency_ms', 'probe_tls_expiry']);
 const PAGE_SIZE = 50;
 
 function isProbeTarget(target: string): boolean {
@@ -48,50 +239,67 @@ function isProbeMetric(m: AlertRule['metric']): boolean {
   return PROBE_METRIC_SET.has(m);
 }
 
-function defaultThresholdFor(m: AlertRule['metric']): string {
-  if (m === 'temp_max') return '80';
-  if (m === 'docker_unhealthy' || m === 'os_security_updates') return '0';
-  if (m === 'cpu_pct' || m === 'mem_pct') return '90';
-  if (m === 'disk_used_pct') return '85';
-  if (m === 'load_1') return '4';
-  if (m === 'probe_latency_ms') return '1000';
-  if (m === 'probe_tls_expiry') return '14';
-  return '0';
+function parseTarget(target: string): { agent_id: string | null; probe_id: string | null; target_tag: string } {
+  if (target === 'probes:all') return { agent_id: null, probe_id: null, target_tag: '' };
+  if (target.startsWith('probe:')) return { agent_id: null, probe_id: target.slice(6), target_tag: '' };
+  if (target.startsWith('tag:')) return { agent_id: null, probe_id: null, target_tag: target.slice(4) };
+  if (target === 'all' || target === '') return { agent_id: null, probe_id: null, target_tag: '' };
+  return { agent_id: target, probe_id: null, target_tag: '' };
 }
 
-interface RuleDraft {
-  target: string; // "" = Tous | "tag:<name>" | "<agent_id>" | "probes:all" | "probe:<id>"
-  metric: AlertRule['metric'];
-  operator: AlertRule['operator'];
-  threshold: string;
-  forSec: string;
-  severity: 'auto' | 'warning' | 'critical';
-  enabled: boolean;
+function ruleMatchesExactTarget(ru: AlertRule, target: string): boolean {
+  if (isProbeTarget(target)) {
+    if (!isProbeMetric(ru.metric)) return false;
+    if (target === 'probes:all') return !ru.probe_id;
+    return ru.probe_id === target.slice(6);
+  }
+  if (isProbeMetric(ru.metric)) return false;
+  if (target === 'all' || target === '') return !ru.agent_id && !ru.target_tag;
+  if (target.startsWith('tag:')) return !ru.agent_id && ru.target_tag === target.slice(4);
+  return ru.agent_id === target;
 }
 
-function parseRuleTarget(target: string): { agent_id: string | null; probe_id: string | null; target_tag: string } {
-  if (target === 'probes:all') {
-    return { agent_id: null, probe_id: null, target_tag: '' };
-  }
-  if (target.startsWith('probe:')) {
-    return { agent_id: null, probe_id: target.slice(6), target_tag: '' };
-  }
-  if (target.startsWith('tag:')) {
-    return { agent_id: null, probe_id: null, target_tag: target.slice(4) };
-  }
-  return { agent_id: target || null, probe_id: null, target_tag: '' };
+function ToggleSwitch({
+  checked,
+  disabled,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-violet-500/40 disabled:opacity-50 ${
+        checked ? 'bg-violet-600' : 'bg-zinc-300 dark:bg-zinc-700'
+      }`}
+    >
+      <span
+        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+          checked ? 'translate-x-[18px]' : 'translate-x-[3px]'
+        }`}
+      />
+    </button>
+  );
 }
 
-function ruleToTabKey(ru: AlertRule): string {
-  if (isProbeMetric(ru.metric)) {
-    return ru.probe_id ? `probe:${ru.probe_id}` : 'probes:all';
-  }
-  if (ru.agent_id) return ru.agent_id;
-  if (ru.target_tag) return `tag:${ru.target_tag}`;
-  return 'all';
-}
-
-export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: () => void }) {
+export function AlertsPage({
+  agents,
+  initialTarget,
+  onRefresh,
+}: {
+  agents: Agent[];
+  initialTarget?: string | null;
+  onRefresh: () => void;
+}) {
   const [rules, setRules] = useState<AlertRule[]>([]);
   const [probes, setProbes] = useState<HTTPProbe[]>([]);
   const [events, setEvents] = useState<AlertEvent[]>([]);
@@ -99,19 +307,18 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
   const [counts, setCounts] = useState<AlertEventCounts>({ total: 0, firing: 0, resolved: 0 });
   const [loadingEvents, setLoadingEvents] = useState(false);
 
-  // Formulaire de création
-  const [target, setTarget] = useState('');
-  const [metric, setMetric] = useState<AlertRule['metric']>('cpu_pct');
-  const [operator, setOperator] = useState<AlertRule['operator']>('gt');
-  const [threshold, setThreshold] = useState('90');
-  const [forSec, setForSec] = useState('300');
-  const [severity, setSeverity] = useState<'auto' | 'warning' | 'critical'>('auto');
+  // Cible active dans l'éditeur façon Beszel :
+  // "all" | "<agent_id>" | "tag:<name>" | "probes:all" | "probe:<id>"
+  const [selectedTarget, setSelectedTarget] = useState<string>(() => initialTarget || (agents[0]?.id ?? 'all'));
+  const [localThresholds, setLocalThresholds] = useState<Record<string, string>>({});
+  const [busyMetrics, setBusyMetrics] = useState<Record<string, boolean>>({});
+  const [savedMetric, setSavedMetric] = useState<string | null>(null);
+  const [confirmApplyAll, setConfirmApplyAll] = useState(false);
+  const [applyingAll, setApplyingAll] = useState(false);
+  const [applyFeedback, setApplyFeedback] = useState('');
 
-  // Édition inline d'une règle & onglets par serveur
-  const [activeRuleTab, setActiveRuleTab] = useState<string>('all');
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editDraft, setEditDraft] = useState<RuleDraft | null>(null);
-  const [confirmDeleteRuleId, setConfirmDeleteRuleId] = useState<string | null>(null);
+  const debounceTimers = useRef<Record<string, number>>({});
+  const savedTimer = useRef<number | null>(null);
 
   // Filtres historique
   const [stateFilter, setStateFilter] = useState<'' | 'firing' | 'resolved'>('');
@@ -120,13 +327,31 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
   const [queryFilter, setQueryFilter] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [confirmPurge, setConfirmPurge] = useState<'resolved' | 'all' | null>(null);
-
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (initialTarget) {
+      setSelectedTarget(initialTarget);
+    }
+  }, [initialTarget]);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(queryFilter.trim()), 250);
     return () => clearTimeout(t);
   }, [queryFilter]);
+
+  useEffect(() => {
+    return () => {
+      for (const id of Object.values(debounceTimers.current)) window.clearTimeout(id);
+      if (savedTimer.current !== null) window.clearTimeout(savedTimer.current);
+    };
+  }, []);
+
+  const flashSaved = (key: string) => {
+    setSavedMetric(key);
+    if (savedTimer.current !== null) window.clearTimeout(savedTimer.current);
+    savedTimer.current = window.setTimeout(() => setSavedMetric(null), 1600);
+  };
 
   const loadRules = useCallback(async () => {
     const [r, p] = await Promise.all([api.listRules(), api.listProbes().catch(() => ({ probes: [] }))]);
@@ -156,16 +381,6 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
     [stateFilter, agentFilter, metricFilter, debouncedQuery],
   );
 
-  const loadAll = useCallback(async () => {
-    try {
-      setError('');
-      await Promise.all([loadRules(), loadEvents(0, false)]);
-      onRefresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Impossible de charger les alertes');
-    }
-  }, [loadRules, loadEvents, onRefresh]);
-
   useEffect(() => {
     void loadRules().catch((err) => setError(err instanceof Error ? err.message : 'Impossible de charger les règles'));
   }, [loadRules]);
@@ -175,6 +390,13 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
       setError(err instanceof Error ? err.message : 'Impossible de charger l’historique'),
     );
   }, [loadEvents]);
+
+  // Réinitialise les drafts locaux de seuil quand on change de cible
+  useEffect(() => {
+    setLocalThresholds({});
+    setConfirmApplyAll(false);
+    setApplyFeedback('');
+  }, [selectedTarget]);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -187,192 +409,195 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'fr', { sensitivity: 'base' }));
   }, [agents, rules]);
 
-  const globalRules = useMemo(() => rules.filter((ru) => !isProbeMetric(ru.metric) && !ru.agent_id && !ru.target_tag), [rules]);
-
-  const serverTabs = useMemo(() => {
-    const countsByKey = new Map<string, { id: string; name: string; count: number; order: number }>();
-    for (const ru of rules) {
-      if (isProbeMetric(ru.metric)) {
-        const k = ru.probe_id ? `probe:${ru.probe_id}` : 'probes:all';
-        const cur = countsByKey.get(k);
-        if (cur) cur.count++;
-        else {
-          const pName = ru.probe_id ? probes.find((p) => p.id === ru.probe_id)?.name || ru.probe_id : '';
-          countsByKey.set(k, {
-            id: k,
-            name: ru.probe_id ? `Sonde : ${pName}` : 'Toutes les sondes',
-            count: 1,
-            order: ru.probe_id ? 3 : 2,
-          });
-        }
-      } else if (ru.agent_id) {
-        const cur = countsByKey.get(ru.agent_id);
-        if (cur) cur.count++;
-        else {
-          countsByKey.set(ru.agent_id, {
-            id: ru.agent_id,
-            name: agents.find((a) => a.id === ru.agent_id)?.name || ru.agent_id,
-            count: 1,
-            order: 1,
-          });
-        }
-      } else if (ru.target_tag) {
-        const k = `tag:${ru.target_tag}`;
-        const cur = countsByKey.get(k);
-        if (cur) cur.count++;
-        else {
-          countsByKey.set(k, {
-            id: k,
-            name: `Tag : ${ru.target_tag}`,
-            count: 1,
-            order: 0,
-          });
-        }
-      }
-    }
-    return Array.from(countsByKey.values()).sort((a, b) => {
-      if (a.order !== b.order) return a.order - b.order;
-      return a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' });
-    });
-  }, [rules, agents, probes]);
-
-  useEffect(() => {
-    if (activeRuleTab !== 'all' && !serverTabs.some((t) => t.id === activeRuleTab)) {
-      setActiveRuleTab('all');
-    }
-  }, [activeRuleTab, serverTabs]);
-
-  const visibleRules = useMemo(
-    () => (activeRuleTab === 'all' ? globalRules : rules.filter((ru) => ruleToTabKey(ru) === activeRuleTab)),
-    [activeRuleTab, globalRules, rules],
+  // Compte des règles actives par cible (pour les badges sur les boutons)
+  const activeCountForTarget = useCallback(
+    (target: string) => rules.filter((ru) => ru.enabled && ruleMatchesExactTarget(ru, target)).length,
+    [rules],
   );
 
-  const onTargetChange = (nextTarget: string) => {
-    setTarget(nextTarget);
-    if (isProbeTarget(nextTarget) && !isProbeMetric(metric)) {
-      setMetric('probe_down');
-      setOperator('gt');
-      setThreshold('0');
-      setForSec('60');
-    } else if (!isProbeTarget(nextTarget) && isProbeMetric(metric)) {
-      setMetric('cpu_pct');
-      setOperator('gt');
-      setThreshold('90');
-      setForSec('300');
+  // Règles correspondant exactement à la cible sélectionnée (par métrique)
+  const targetRulesByMetric = useMemo(() => {
+    const map = new Map<AlertRule['metric'], AlertRule>();
+    for (const ru of rules) {
+      if (ruleMatchesExactTarget(ru, selectedTarget) && !map.has(ru.metric)) {
+        map.set(ru.metric, ru);
+      }
     }
-  };
+    return map;
+  }, [rules, selectedTarget]);
 
-  const selectRuleTab = (tabId: string) => {
-    setActiveRuleTab(tabId);
-    onTargetChange(tabId === 'all' ? '' : tabId);
-    setConfirmDeleteRuleId(null);
-  };
-
-  const onMetricChange = (next: AlertRule['metric']) => {
-    setMetric(next);
-    setThreshold(defaultThresholdFor(next));
-    if (next === 'probe_tls_expiry') {
-      setOperator('lte');
-    } else if (BINARY_METRICS.has(next) || FIXED_GT_METRICS.has(next) || next === 'probe_latency_ms') {
-      setOperator('gt');
+  // Règles globales (pour afficher l'héritage lorsqu'on consulte un serveur ou une sonde spécifique)
+  const globalRulesByMetric = useMemo(() => {
+    const map = new Map<AlertRule['metric'], AlertRule>();
+    const globalKey = isProbeTarget(selectedTarget) ? 'probes:all' : 'all';
+    if (selectedTarget === globalKey) return map;
+    for (const ru of rules) {
+      if (ru.enabled && ruleMatchesExactTarget(ru, globalKey) && !map.has(ru.metric)) {
+        map.set(ru.metric, ru);
+      }
     }
+    return map;
+  }, [rules, selectedTarget]);
+
+  const metricDefs = isProbeTarget(selectedTarget) ? PROBE_METRIC_DEFS : SERVER_METRIC_DEFS;
+  const isSpecificServer = !isProbeTarget(selectedTarget) && selectedTarget !== 'all' && !selectedTarget.startsWith('tag:');
+  const selectedServerObj = isSpecificServer ? agents.find((a) => a.id === selectedTarget) ?? null : null;
+
+  const selectedTargetTitle = useMemo(() => {
+    if (selectedTarget === 'all') return 'Tous les serveurs (règles globales)';
+    if (selectedTarget === 'probes:all') return 'Toutes les sondes HTTP (règles globales)';
+    if (selectedTarget.startsWith('tag:')) return `Tag : ${selectedTarget.slice(4)}`;
+    if (selectedTarget.startsWith('probe:')) {
+      const id = selectedTarget.slice(6);
+      return `Sonde : ${probes.find((p) => p.id === id)?.name || id}`;
+    }
+    return agents.find((a) => a.id === selectedTarget)?.name || selectedTarget;
+  }, [selectedTarget, agents, probes]);
+
+  const setMetricBusy = (key: string, busy: boolean) => {
+    setBusyMetrics((prev) => ({ ...prev, [key]: busy }));
   };
 
-  const create = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleToggleMetric = async (def: MetricDef, nextEnabled: boolean) => {
     setError('');
+    const existing = targetRulesByMetric.get(def.key);
+    setMetricBusy(def.key, true);
     try {
-      const parsed = parseRuleTarget(target);
-      await api.createRule({
-        agent_id: parsed.agent_id,
-        probe_id: parsed.probe_id,
-        target_tag: parsed.target_tag || undefined,
-        metric,
-        operator: BINARY_METRICS.has(metric) || FIXED_GT_METRICS.has(metric) ? 'gt' : operator,
-        threshold: BINARY_METRICS.has(metric) ? 0 : Number(threshold) || 0,
-        for_seconds: Math.max(0, Number(forSec) || 0),
-        severity,
-      });
-      setActiveRuleTab(target || 'all');
-      await loadAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Impossible de créer la règle');
-    }
-  };
-
-  const startEdit = (ru: AlertRule) => {
-    setConfirmDeleteRuleId(null);
-    setEditingId(ru.id);
-    setEditDraft({
-      target: isProbeMetric(ru.metric)
-        ? ru.probe_id
-          ? `probe:${ru.probe_id}`
-          : 'probes:all'
-        : ru.agent_id
-          ? ru.agent_id
-          : ru.target_tag
-            ? `tag:${ru.target_tag}`
-            : '',
-      metric: ru.metric,
-      operator: ru.operator || 'gt',
-      threshold: String(ru.threshold ?? 0),
-      forSec: String(ru.for_seconds ?? 60),
-      severity: ru.severity || 'auto',
-      enabled: ru.enabled,
-    });
-  };
-
-  const cancelEdit = () => {
-    setEditingId(null);
-    setEditDraft(null);
-  };
-
-  const saveEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingId || !editDraft) return;
-    setError('');
-    try {
-      const parsed = parseRuleTarget(editDraft.target);
-      await api.updateRule(editingId, {
-        agent_id: parsed.agent_id,
-        probe_id: parsed.probe_id,
-        target_tag: parsed.target_tag || undefined,
-        metric: editDraft.metric,
-        operator: BINARY_METRICS.has(editDraft.metric) || FIXED_GT_METRICS.has(editDraft.metric) ? 'gt' : editDraft.operator,
-        threshold: BINARY_METRICS.has(editDraft.metric) ? 0 : Number(editDraft.threshold) || 0,
-        for_seconds: Math.max(0, Number(editDraft.forSec) || 0),
-        severity: editDraft.severity,
-        enabled: editDraft.enabled,
-      });
-      const nextTab = editDraft.target || 'all';
-      setEditingId(null);
-      setEditDraft(null);
-      setActiveRuleTab(nextTab);
-      await loadAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Impossible de mettre à jour la règle');
-    }
-  };
-
-  const toggleRule = async (ru: AlertRule) => {
-    setError('');
-    try {
-      await api.toggleRule(ru.id, !ru.enabled);
+      if (existing) {
+        await api.toggleRule(existing.id, nextEnabled);
+      } else if (nextEnabled) {
+        const inherited = globalRulesByMetric.get(def.key);
+        const parsed = parseTarget(selectedTarget);
+        await api.createRule({
+          agent_id: parsed.agent_id,
+          probe_id: parsed.probe_id,
+          target_tag: parsed.target_tag || undefined,
+          metric: def.key,
+          operator: def.fixedOp ?? inherited?.operator ?? def.defaultOp,
+          threshold: def.binary ? 0 : (inherited?.threshold ?? def.defaultThreshold),
+          for_seconds: inherited?.for_seconds ?? def.defaultForSec,
+          severity: inherited?.severity ?? def.defaultSeverity,
+        });
+      }
       await loadRules();
+      flashSaved(def.key);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Impossible de modifier la règle');
+      setError(err instanceof Error ? err.message : 'Impossible de modifier cette alerte');
+    } finally {
+      setMetricBusy(def.key, false);
     }
   };
 
-  const removeRule = async (ru: AlertRule) => {
+  const saveRulePatch = async (
+    def: MetricDef,
+    ru: AlertRule,
+    patch: Partial<{ operator: AlertRule['operator']; threshold: number; for_seconds: number; severity: 'auto' | 'warning' | 'critical' }>,
+  ) => {
     setError('');
+    setMetricBusy(def.key, true);
+    try {
+      await api.updateRule(ru.id, {
+        agent_id: ru.agent_id,
+        probe_id: ru.probe_id ?? null,
+        target_tag: ru.target_tag || undefined,
+        metric: ru.metric,
+        operator: def.fixedOp ?? patch.operator ?? ru.operator,
+        threshold: def.binary ? 0 : (patch.threshold ?? ru.threshold),
+        for_seconds: patch.for_seconds ?? ru.for_seconds,
+        severity: patch.severity ?? ru.severity ?? 'auto',
+        enabled: ru.enabled,
+      });
+      await loadRules();
+      flashSaved(def.key);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible d’enregistrer le seuil');
+    } finally {
+      setMetricBusy(def.key, false);
+    }
+  };
+
+  const handleThresholdInput = (def: MetricDef, ru: AlertRule, raw: string) => {
+    setLocalThresholds((prev) => ({ ...prev, [def.key]: raw }));
+    if (debounceTimers.current[def.key]) {
+      window.clearTimeout(debounceTimers.current[def.key]);
+    }
+    const parsed = Number(raw);
+    if (raw.trim() === '' || Number.isNaN(parsed)) return;
+    debounceTimers.current[def.key] = window.setTimeout(() => {
+      void saveRulePatch(def, ru, { threshold: parsed });
+    }, 450);
+  };
+
+  const handleDeleteOverride = async (def: MetricDef, ru: AlertRule) => {
+    setError('');
+    setMetricBusy(def.key, true);
     try {
       await api.deleteRule(ru.id);
-      setConfirmDeleteRuleId(null);
-      if (editingId === ru.id) cancelEdit();
-      await loadAll();
+      setLocalThresholds((prev) => {
+        const next = { ...prev };
+        delete next[def.key];
+        return next;
+      });
+      await loadRules();
+      flashSaved(def.key);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible de supprimer la règle');
+    } finally {
+      setMetricBusy(def.key, false);
+    }
+  };
+
+  // Copie toutes les règles configurées sur le serveur sélectionné vers tous les autres serveurs (façon Beszel)
+  const applyToAllServers = async () => {
+    if (!selectedServerObj) return;
+    const sourceRules = Array.from(targetRulesByMetric.values());
+    const others = agents.filter((a) => a.id !== selectedServerObj.id);
+    if (sourceRules.length === 0 || others.length === 0) return;
+
+    setApplyingAll(true);
+    setError('');
+    setApplyFeedback('');
+    try {
+      for (const ag of others) {
+        for (const src of sourceRules) {
+          const existing = rules.find((r) => r.agent_id === ag.id && r.metric === src.metric);
+          if (existing) {
+            await api.updateRule(existing.id, {
+              agent_id: ag.id,
+              probe_id: null,
+              metric: src.metric,
+              operator: src.operator,
+              threshold: src.threshold,
+              for_seconds: src.for_seconds,
+              severity: src.severity || 'auto',
+              enabled: src.enabled,
+            });
+          } else {
+            await api.createRule({
+              agent_id: ag.id,
+              probe_id: null,
+              metric: src.metric,
+              operator: src.operator,
+              threshold: src.threshold,
+              for_seconds: src.for_seconds,
+              severity: src.severity || 'auto',
+            });
+            if (!src.enabled) {
+              // Si la règle source était en pause, on la met aussi en pause
+              const refreshed = await api.listRules();
+              const created = (refreshed.rules || []).find((r) => r.agent_id === ag.id && r.metric === src.metric);
+              if (created) await api.toggleRule(created.id, false);
+            }
+          }
+        }
+      }
+      await loadRules();
+      setConfirmApplyAll(false);
+      setApplyFeedback(`Configuration appliquée à ${others.length} autre${others.length > 1 ? 's' : ''} serveur${others.length > 1 ? 's' : ''}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de la copie sur tous les serveurs');
+    } finally {
+      setApplyingAll(false);
     }
   };
 
@@ -417,7 +642,7 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Alertes & Seuils</h1>
         <p className="text-sm text-zinc-500 mt-0.5">
-          Définissez et ajustez vos seuils de surveillance, puis suivez et gérez l’historique des déclenchements.
+          Sélectionnez un serveur ou une sonde et activez directement les alertes souhaitées — chaque réglage est enregistré automatiquement.
         </p>
       </div>
 
@@ -430,351 +655,362 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
         </div>
       )}
 
-      {/* Création d'une règle */}
-      <Card className="p-4">
-        <form onSubmit={create} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-end">
-          <div>
-            <label className="block text-xs text-zinc-500 mb-1">Cible</label>
-            <Select className="w-full" value={target} onChange={(e) => onTargetChange(e.target.value)}>
-              <option value="">Tous les serveurs</option>
-              {allTags.length > 0 && (
-                <optgroup label="Par tag">
-                  {allTags.map((t) => (
-                    <option key={`tag:${t}`} value={`tag:${t}`}>
-                      Tag : {t}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              <optgroup label="Serveurs">
-                {agents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label="Sondes HTTP">
-                <option value="probes:all">Toutes les sondes HTTP</option>
-                {probes.map((p) => (
-                  <option key={`probe:${p.id}`} value={`probe:${p.id}`}>
-                    Sonde : {p.name}
-                  </option>
-                ))}
-              </optgroup>
-            </Select>
-          </div>
-          <div>
-            <label className="block text-xs text-zinc-500 mb-1">Métrique</label>
-            <Select className="w-full" value={metric} onChange={(e) => onMetricChange(e.target.value as AlertRule['metric'])}>
-              {Object.entries(isProbeTarget(target) ? PROBE_METRICS : SERVER_METRICS).map(([k, lbl]) => (
-                <option key={k} value={k}>
-                  {lbl}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div>
-            <label className="block text-xs text-zinc-500 mb-1">Condition</label>
-            <Select
-              className="w-full"
-              disabled={BINARY_METRICS.has(metric) || FIXED_GT_METRICS.has(metric)}
-              value={BINARY_METRICS.has(metric) || FIXED_GT_METRICS.has(metric) ? 'gt' : operator}
-              onChange={(e) => setOperator(e.target.value as AlertRule['operator'])}
-            >
-              <option value="gt">&gt; Supérieur à</option>
-              <option value="gte">≥ Supérieur ou égal</option>
-              <option value="lt">&lt; Inférieur à</option>
-              <option value="lte">≤ Inférieur ou égal</option>
-            </Select>
-          </div>
-          <div>
-            <label className="block text-xs text-zinc-500 mb-1">Seuil</label>
-            <Input
-              type="number"
-              step="0.1"
-              disabled={BINARY_METRICS.has(metric)}
-              value={threshold}
-              onChange={(e) => setThreshold(e.target.value)}
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-zinc-500 mb-1">Pendant (s)</label>
-            <Input type="number" min="0" max="86400" value={forSec} onChange={(e) => setForSec(e.target.value)} />
-          </div>
-          <div>
-            <label className="block text-xs text-zinc-500 mb-1">Sévérité</label>
-            <Select
-              className="w-full"
-              value={severity}
-              onChange={(e) => setSeverity(e.target.value as 'auto' | 'warning' | 'critical')}
-            >
-              <option value="auto">Auto</option>
-              <option value="warning">Avertissement</option>
-              <option value="critical">Critique</option>
-            </Select>
-          </div>
-          <Button type="submit" variant="primary" className="w-full">
-            <Plus className="h-4 w-4" />
-            Ajouter
-          </Button>
-        </form>
-      </Card>
+      {applyFeedback && (
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-600 dark:text-emerald-300 flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <Check className="h-3.5 w-3.5" />
+            {applyFeedback}
+          </span>
+          <button type="button" onClick={() => setApplyFeedback('')}>
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
-      {/* Règles configurées */}
-      <Card className="divide-y divide-zinc-200/70 dark:divide-zinc-800">
-        <div className="p-4 space-y-3">
-          <div className="font-semibold text-sm flex items-center gap-2">
-            <Bell className="h-4 w-4 text-violet-500" />
-            Règles configurées ({rules.length})
+      {/* Sélecteur de serveur / sonde (façon Beszel) */}
+      <Card className="p-4 space-y-3">
+        <div className="space-y-2">
+          <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+            <Server className="h-3.5 w-3.5" />
+            Serveurs
           </div>
           <div className="flex items-center gap-1.5 flex-wrap">
             <button
               type="button"
-              onClick={() => selectRuleTab('all')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition border ${
-                activeRuleTab === 'all'
+              onClick={() => setSelectedTarget('all')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition border inline-flex items-center gap-1.5 ${
+                selectedTarget === 'all'
                   ? 'bg-violet-600 text-white border-violet-600'
-                  : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100/70 dark:hover:bg-zinc-800/60'
+                  : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100/70 dark:hover:bg-zinc-800/60'
               }`}
             >
-              Tous ({globalRules.length})
+              Tous les serveurs
+              {activeCountForTarget('all') > 0 && (
+                <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${selectedTarget === 'all' ? 'bg-white/20 text-white' : 'bg-violet-500/15 text-violet-600 dark:text-violet-300'}`}>
+                  {activeCountForTarget('all')}
+                </span>
+              )}
             </button>
-            {serverTabs.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => selectRuleTab(tab.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition border ${
-                  activeRuleTab === tab.id
-                    ? 'bg-violet-600 text-white border-violet-600'
-                    : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100/70 dark:hover:bg-zinc-800/60'
-                }`}
-              >
-                {tab.name} ({tab.count})
-              </button>
-            ))}
-          </div>
-        </div>
-        {visibleRules.length === 0 ? (
-          <p className="p-6 text-center text-xs text-zinc-500">
-            {rules.length === 0
-              ? 'Aucune règle configurée.'
-              : 'Aucune règle globale dans « Tous » (consultez les onglets serveurs ci-dessus).'}
-          </p>
-        ) : (
-          visibleRules.map((ru) => {
-            const ruleTargetLabel = isProbeMetric(ru.metric)
-              ? ru.probe_id
-                ? `Sonde : ${probes.find((p) => p.id === ru.probe_id)?.name || ru.probe_id}`
-                : 'Toutes les sondes HTTP'
-              : ru.agent_id
-                ? agents.find((a) => a.id === ru.agent_id)?.name || ru.agent_id
-                : ru.target_tag
-                  ? `Tag : ${ru.target_tag}`
-                  : 'Tous les serveurs';
-            const isEditing = editingId === ru.id && editDraft !== null;
-            const isConfirmingDelete = confirmDeleteRuleId === ru.id;
 
-            if (isEditing && editDraft) {
-              const editIsBinary = BINARY_METRICS.has(editDraft.metric);
-              const editFixedGt = editIsBinary || FIXED_GT_METRICS.has(editDraft.metric);
-              const editTargetIsProbe = isProbeTarget(editDraft.target);
+            {agents.map((a) => {
+              const cnt = activeCountForTarget(a.id);
+              const isSelected = selectedTarget === a.id;
               return (
-                <form key={ru.id} onSubmit={saveEdit} className="p-4 bg-zinc-50/70 dark:bg-zinc-900/50 space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
-                    <div>
-                      <label className="block text-[11px] text-zinc-500 mb-1">Cible</label>
-                      <Select
-                        className="w-full"
-                        value={editDraft.target}
-                        onChange={(e) => {
-                          const nextTarget = e.target.value;
-                          let nextMetric = editDraft.metric;
-                          let nextThreshold = editDraft.threshold;
-                          let nextOp = editDraft.operator;
-                          if (isProbeTarget(nextTarget) && !isProbeMetric(nextMetric)) {
-                            nextMetric = 'probe_down';
-                            nextThreshold = '0';
-                            nextOp = 'gt';
-                          } else if (!isProbeTarget(nextTarget) && isProbeMetric(nextMetric)) {
-                            nextMetric = 'cpu_pct';
-                            nextThreshold = '90';
-                            nextOp = 'gt';
-                          }
-                          setEditDraft({
-                            ...editDraft,
-                            target: nextTarget,
-                            metric: nextMetric,
-                            threshold: nextThreshold,
-                            operator: nextOp,
-                          });
-                        }}
-                      >
-                        <option value="">Tous les serveurs</option>
-                        {allTags.length > 0 && (
-                          <optgroup label="Par tag">
-                            {allTags.map((t) => (
-                              <option key={`tag:${t}`} value={`tag:${t}`}>
-                                Tag : {t}
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
-                        <optgroup label="Serveurs">
-                          {agents.map((a) => (
-                            <option key={a.id} value={a.id}>
-                              {a.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                        <optgroup label="Sondes HTTP">
-                          <option value="probes:all">Toutes les sondes HTTP</option>
-                          {probes.map((p) => (
-                            <option key={`probe:${p.id}`} value={`probe:${p.id}`}>
-                              Sonde : {p.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      </Select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-zinc-500 mb-1">Métrique</label>
-                      <Select
-                        className="w-full"
-                        value={editDraft.metric}
-                        onChange={(e) => {
-                          const next = e.target.value as AlertRule['metric'];
-                          setEditDraft({
-                            ...editDraft,
-                            metric: next,
-                            threshold: defaultThresholdFor(next),
-                            operator:
-                              next === 'probe_tls_expiry'
-                                ? 'lte'
-                                : BINARY_METRICS.has(next) || FIXED_GT_METRICS.has(next) || next === 'probe_latency_ms'
-                                  ? 'gt'
-                                  : editDraft.operator,
-                          });
-                        }}
-                      >
-                        {Object.entries(editTargetIsProbe ? PROBE_METRICS : SERVER_METRICS).map(([k, lbl]) => (
-                          <option key={k} value={k}>
-                            {lbl}
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-zinc-500 mb-1">Condition</label>
-                      <Select
-                        className="w-full"
-                        disabled={editFixedGt}
-                        value={editFixedGt ? 'gt' : editDraft.operator}
-                        onChange={(e) => setEditDraft({ ...editDraft, operator: e.target.value as AlertRule['operator'] })}
-                      >
-                        <option value="gt">&gt; Supérieur à</option>
-                        <option value="gte">≥ Supérieur ou égal</option>
-                        <option value="lt">&lt; Inférieur à</option>
-                        <option value="lte">≤ Inférieur ou égal</option>
-                      </Select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-zinc-500 mb-1">Seuil</label>
-                      <Input
-                        type="number"
-                        step="0.1"
-                        disabled={editIsBinary}
-                        value={editDraft.threshold}
-                        onChange={(e) => setEditDraft({ ...editDraft, threshold: e.target.value })}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-zinc-500 mb-1">Pendant (s)</label>
-                      <Input
-                        type="number"
-                        min="0"
-                        max="86400"
-                        value={editDraft.forSec}
-                        onChange={(e) => setEditDraft({ ...editDraft, forSec: e.target.value })}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-zinc-500 mb-1">Sévérité</label>
-                      <Select
-                        className="w-full"
-                        value={editDraft.severity}
-                        onChange={(e) =>
-                          setEditDraft({ ...editDraft, severity: e.target.value as 'auto' | 'warning' | 'critical' })
-                        }
-                      >
-                        <option value="auto">Auto</option>
-                        <option value="warning">Avertissement</option>
-                        <option value="critical">Critique</option>
-                      </Select>
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-end gap-2">
-                    <Button type="button" size="sm" variant="ghost" onClick={cancelEdit}>
-                      <X className="h-3.5 w-3.5" />
-                      Annuler
-                    </Button>
-                    <Button type="submit" size="sm" variant="primary">
-                      <Check className="h-3.5 w-3.5" />
-                      Enregistrer
-                    </Button>
-                  </div>
-                </form>
-              );
-            }
-
-            return (
-              <div key={ru.id} className="p-4 flex flex-wrap items-center justify-between gap-2 text-sm">
-                <div className={`flex items-center gap-2 flex-wrap ${ru.enabled ? '' : 'opacity-60'}`}>
-                  <Badge tone="accent">{ruleTargetLabel}</Badge>
-                  <span className="font-medium">{METRICS[ru.metric] || ru.metric}</span>
-                  {!BINARY_METRICS.has(ru.metric) && (
-                    <span className="font-mono text-xs text-zinc-500">
-                      {OPERATORS[ru.operator] || '>'} {ru.threshold}
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={() => setSelectedTarget(a.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition border inline-flex items-center gap-1.5 ${
+                    isSelected
+                      ? 'bg-violet-600 text-white border-violet-600'
+                      : 'border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100/70 dark:hover:bg-zinc-800/60'
+                  }`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${a.status === 'online' ? 'bg-emerald-400' : 'bg-zinc-400'}`} />
+                  {a.name}
+                  {cnt > 0 && (
+                    <span className={`px-1.5 rounded-full text-[10px] ${isSelected ? 'bg-white/20 text-white' : 'bg-violet-500/15 text-violet-600 dark:text-violet-300'}`}>
+                      {cnt}
                     </span>
                   )}
-                  <span className="text-xs text-zinc-500">pendant {fmtDuration(ru.for_seconds)}</span>
-                  {ru.severity && ru.severity !== 'auto' && (
-                    <Badge tone={ru.severity === 'critical' ? 'err' : 'warn'}>
-                      {ru.severity === 'critical' ? 'Critique' : 'Avertissement'}
-                    </Badge>
+                </button>
+              );
+            })}
+
+            {allTags.map((t) => {
+              const k = `tag:${t}`;
+              const cnt = activeCountForTarget(k);
+              const isSelected = selectedTarget === k;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setSelectedTarget(k)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition border inline-flex items-center gap-1.5 ${
+                    isSelected
+                      ? 'bg-violet-600 text-white border-violet-600'
+                      : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100/70 dark:hover:bg-zinc-800/60'
+                  }`}
+                >
+                  <Tag className="h-3 w-3" />
+                  {t}
+                  {cnt > 0 && (
+                    <span className={`px-1.5 rounded-full text-[10px] ${isSelected ? 'bg-white/20 text-white' : 'bg-violet-500/15 text-violet-600 dark:text-violet-300'}`}>
+                      {cnt}
+                    </span>
                   )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-zinc-200/70 dark:border-zinc-800/80 space-y-2">
+          <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+            <Globe className="h-3.5 w-3.5" />
+            Sondes HTTP & SSL
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setSelectedTarget('probes:all')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition border inline-flex items-center gap-1.5 ${
+                selectedTarget === 'probes:all'
+                  ? 'bg-violet-600 text-white border-violet-600'
+                  : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100/70 dark:hover:bg-zinc-800/60'
+              }`}
+            >
+              Toutes les sondes
+              {activeCountForTarget('probes:all') > 0 && (
+                <span className={`px-1.5 rounded-full text-[10px] ${selectedTarget === 'probes:all' ? 'bg-white/20 text-white' : 'bg-violet-500/15 text-violet-600 dark:text-violet-300'}`}>
+                  {activeCountForTarget('probes:all')}
+                </span>
+              )}
+            </button>
+
+            {probes.map((p) => {
+              const k = `probe:${p.id}`;
+              const cnt = activeCountForTarget(k);
+              const isSelected = selectedTarget === k;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setSelectedTarget(k)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition border inline-flex items-center gap-1.5 ${
+                    isSelected
+                      ? 'bg-violet-600 text-white border-violet-600'
+                      : 'border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100/70 dark:hover:bg-zinc-800/60'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      !p.enabled ? 'bg-zinc-400' : p.last_status === 'up' ? 'bg-emerald-400' : p.last_status === 'down' ? 'bg-red-500' : 'bg-amber-400'
+                    }`}
+                  />
+                  {p.name}
+                  {cnt > 0 && (
+                    <span className={`px-1.5 rounded-full text-[10px] ${isSelected ? 'bg-white/20 text-white' : 'bg-violet-500/15 text-violet-600 dark:text-violet-300'}`}>
+                      {cnt}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </Card>
+
+      {/* Grille des métriques en interrupteurs pour la cible sélectionnée */}
+      <Card className="divide-y divide-zinc-200/70 dark:divide-zinc-800">
+        <div className="p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Bell className="h-4 w-4 text-violet-500" />
+            <span className="font-semibold text-sm">{selectedTargetTitle}</span>
+            <Badge tone="neutral">
+              {activeCountForTarget(selectedTarget)} active{activeCountForTarget(selectedTarget) > 1 ? 's' : ''}
+            </Badge>
+          </div>
+
+          {isSpecificServer && agents.length > 1 && targetRulesByMetric.size > 0 && (
+            <div className="flex items-center gap-2">
+              {confirmApplyAll ? (
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="text-zinc-500">
+                    Copier sur les {agents.length - 1} autres serveurs ?
+                  </span>
+                  <Button size="sm" variant="primary" disabled={applyingAll} onClick={() => void applyToAllServers()}>
+                    {applyingAll ? 'Copie…' : 'Confirmer'}
+                  </Button>
+                  <Button size="sm" variant="ghost" disabled={applyingAll} onClick={() => setConfirmApplyAll(false)}>
+                    Annuler
+                  </Button>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Button size="sm" variant={ru.enabled ? 'default' : 'ghost'} onClick={() => void toggleRule(ru)}>
-                    {ru.enabled ? 'Active' : 'En pause'}
-                  </Button>
-                  <Button size="sm" variant="ghost" title="Modifier la règle" onClick={() => startEdit(ru)}>
-                    <Pencil className="h-3.5 w-3.5" />
-                  </Button>
-                  {isConfirmingDelete ? (
-                    <div className="flex items-center gap-1">
-                      <Button size="sm" variant="danger" onClick={() => void removeRule(ru)}>
-                        Confirmer
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setConfirmDeleteRuleId(null)}>
-                        <X className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      title="Supprimer la règle"
-                      onClick={() => setConfirmDeleteRuleId(ru.id)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  )}
+              ) : (
+                <Button size="sm" variant="default" onClick={() => setConfirmApplyAll(true)}>
+                  <Copy className="h-3.5 w-3.5" />
+                  Appliquer à tous les serveurs
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {metricDefs.map((def) => {
+          const ru = targetRulesByMetric.get(def.key);
+          const inherited = !ru ? globalRulesByMetric.get(def.key) : undefined;
+          const isOn = Boolean(ru?.enabled);
+          const isBusy = Boolean(busyMetrics[def.key]);
+          const isSaved = savedMetric === def.key;
+
+          const currentThresholdStr =
+            localThresholds[def.key] !== undefined
+              ? localThresholds[def.key]
+              : String(ru?.threshold ?? inherited?.threshold ?? def.defaultThreshold);
+          const currentOp = def.fixedOp ?? ru?.operator ?? inherited?.operator ?? def.defaultOp;
+          const currentForSec = ru?.for_seconds ?? inherited?.for_seconds ?? def.defaultForSec;
+          const currentSeverity = (ru?.severity || inherited?.severity || def.defaultSeverity) as
+            | 'auto'
+            | 'warning'
+            | 'critical';
+
+          const durationOptions = DURATION_PRESETS.some((d) => d.value === currentForSec)
+            ? DURATION_PRESETS
+            : [...DURATION_PRESETS, { value: currentForSec, label: fmtDuration(currentForSec) }].sort(
+                (a, b) => a.value - b.value,
+              );
+
+          return (
+            <div
+              key={def.key}
+              className={`px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 transition-colors ${
+                isOn ? 'bg-violet-500/[0.02]' : ''
+              }`}
+            >
+              {/* Gauche : switch + libellé + héritage éventuel */}
+              <div className="flex items-start sm:items-center gap-3 min-w-0">
+                <ToggleSwitch
+                  checked={isOn}
+                  disabled={isBusy}
+                  label={`Activer l'alerte ${def.label}`}
+                  onChange={(next) => void handleToggleMetric(def, next)}
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className={`text-sm font-medium ${isOn ? 'text-zinc-900 dark:text-zinc-100' : 'text-zinc-600 dark:text-zinc-400'}`}>
+                      {def.label}
+                    </span>
+                    {inherited && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-500">
+                        Global{!def.binary ? ` : ${OPERATORS[inherited.operator]} ${inherited.threshold}${def.unit ? ` ${def.unit}` : ''}` : ''}
+                      </span>
+                    )}
+                    {ru && !ru.enabled && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                        En pause
+                      </span>
+                    )}
+                    {isSaved && (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400">
+                        <Check className="h-3 w-3" />
+                        Enregistré
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-zinc-500 truncate">{def.desc}</p>
                 </div>
               </div>
-            );
-          })
-        )}
+
+              {/* Droite : contrôles inline (affichés si règle existante) */}
+              {ru && (
+                <div className={`flex items-center gap-2 flex-wrap shrink-0 ${isOn ? '' : 'opacity-50'}`}>
+                  {!def.binary && (
+                    <div className="inline-flex items-center gap-1">
+                      {def.fixedOp ? (
+                        <span className="text-xs font-mono text-zinc-500 px-1">{OPERATORS[def.fixedOp]}</span>
+                      ) : (
+                        <Select
+                          className="h-8 text-xs w-14 px-1.5 font-mono"
+                          value={currentOp}
+                          disabled={isBusy}
+                          onChange={(e) =>
+                            void saveRulePatch(def, ru, { operator: e.target.value as AlertRule['operator'] })
+                          }
+                        >
+                          <option value="gt">&gt;</option>
+                          <option value="gte">≥</option>
+                          <option value="lt">&lt;</option>
+                          <option value="lte">≤</option>
+                        </Select>
+                      )}
+                      <div className="relative">
+                        <Input
+                          type="number"
+                          step={def.step || '1'}
+                          min={def.min}
+                          max={def.max}
+                          disabled={isBusy}
+                          className={`h-8 text-xs w-24 tabular-nums ${def.unit ? 'pr-7' : ''}`}
+                          value={currentThresholdStr}
+                          onChange={(e) => handleThresholdInput(def, ru, e.target.value)}
+                        />
+                        {def.unit && (
+                          <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-zinc-400 pointer-events-none">
+                            {def.unit}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Durée */}
+                  <div className="inline-flex items-center gap-1">
+                    <Clock className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
+                    <Select
+                      className="h-8 text-xs w-28"
+                      value={String(currentForSec)}
+                      disabled={isBusy}
+                      onChange={(e) => void saveRulePatch(def, ru, { for_seconds: Number(e.target.value) })}
+                    >
+                      {durationOptions.map((d) => (
+                        <option key={d.value} value={String(d.value)}>
+                          {d.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+
+                  {/* Sévérité */}
+                  <div className="inline-flex rounded-lg border border-zinc-200 dark:border-zinc-800 p-0.5 text-[11px]">
+                    {(
+                      [
+                        ['auto', 'Auto'],
+                        ['warning', 'Avert.'],
+                        ['critical', 'Critique'],
+                      ] as const
+                    ).map(([sev, lbl]) => {
+                      const active = currentSeverity === sev;
+                      const activeCls =
+                        sev === 'critical'
+                          ? 'bg-red-500/15 text-red-600 dark:text-red-400 font-medium'
+                          : sev === 'warning'
+                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300 font-medium'
+                            : 'bg-zinc-200/80 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium';
+                      return (
+                        <button
+                          key={sev}
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void saveRulePatch(def, ru, { severity: sev })}
+                          className={`px-2 py-1 rounded-md transition ${
+                            active ? activeCls : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Supprimer la règle personnalisée */}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={isBusy}
+                    title={inherited || selectedTarget !== 'all' ? 'Supprimer ce réglage personnalisé' : 'Supprimer cette règle'}
+                    onClick={() => void handleDeleteOverride(def, ru)}
+                  >
+                    {selectedTarget !== 'all' && selectedTarget !== 'probes:all' ? (
+                      <RotateCcw className="h-3.5 w-3.5 text-zinc-400 hover:text-red-500" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5 text-zinc-400 hover:text-red-500" />
+                    )}
+                  </Button>
+                </div>
+              )}
+            </div>
+          );
+        })}
       </Card>
 
       {/* Historique des alertes */}
@@ -784,7 +1020,9 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-semibold text-sm">Historique des alertes</span>
               <Badge tone={counts.firing > 0 ? 'err' : 'neutral'}>{counts.firing} en cours</Badge>
-              <Badge tone="ok">{counts.resolved} résolue{counts.resolved > 1 ? 's' : ''}</Badge>
+              <Badge tone="ok">
+                {counts.resolved} résolue{counts.resolved > 1 ? 's' : ''}
+              </Badge>
             </div>
 
             {counts.total > 0 && (
@@ -854,7 +1092,7 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
 
             <Select className="text-xs h-8" value={metricFilter} onChange={(e) => setMetricFilter(e.target.value)}>
               <option value="">Toutes les métriques</option>
-              {Object.entries(METRICS).map(([k, lbl]) => (
+              {Object.entries(ALL_METRIC_LABELS).map(([k, lbl]) => (
                 <option key={k} value={k}>
                   {lbl}
                 </option>
@@ -865,7 +1103,7 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
               <Search className="h-3.5 w-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <Input
                 className="pl-8 h-8 text-xs"
-                placeholder="Rechercher un message ou serveur..."
+                placeholder="Rechercher un message, serveur ou sonde..."
                 value={queryFilter}
                 onChange={(e) => setQueryFilter(e.target.value)}
               />
@@ -904,7 +1142,7 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
                 ev.state === 'resolved' && ev.resolved_at
                   ? Math.max(0, ev.resolved_at - ev.triggered_at)
                   : Math.max(0, Math.floor(Date.now() / 1000) - ev.triggered_at);
-              const metricLabel = METRICS[ev.metric as AlertRule['metric']] || ev.metric;
+              const metricLabel = ALL_METRIC_LABELS[ev.metric] || ev.metric;
 
               return (
                 <div key={ev.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -925,7 +1163,9 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
                       </span>
                       <span className="inline-flex items-center gap-1">
                         <Clock className="h-3 w-3" />
-                        {ev.state === 'resolved' ? `Durée : ${fmtDuration(durationSec)}` : `En cours depuis ${fmtDuration(durationSec)}`}
+                        {ev.state === 'resolved'
+                          ? `Durée : ${fmtDuration(durationSec)}`
+                          : `En cours depuis ${fmtDuration(durationSec)}`}
                       </span>
                     </div>
                   </div>
@@ -964,7 +1204,9 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
                   onClick={() => void loadEvents(events.length, true)}
                 >
                   <ChevronDown className="h-3.5 w-3.5" />
-                  {loadingEvents ? 'Chargement...' : `Voir plus (${totalEvents - events.length} restant${totalEvents - events.length > 1 ? 's' : ''})`}
+                  {loadingEvents
+                    ? 'Chargement...'
+                    : `Voir plus (${totalEvents - events.length} restant${totalEvents - events.length > 1 ? 's' : ''})`}
                 </Button>
               </div>
             )}

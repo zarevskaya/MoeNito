@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowUpCircle,
+  Bell,
   BellOff,
   Box,
   Check,
@@ -58,6 +59,7 @@ export function ServerDetailPage({
   onAgentUpdated,
   onOpenUpdates,
   onOpenLogs,
+  onOpenAlerts,
   onConfigureFail2ban,
 }: {
   agent: Agent;
@@ -67,6 +69,7 @@ export function ServerDetailPage({
   onAgentUpdated?: () => void;
   onOpenUpdates?: () => void;
   onOpenLogs?: () => void;
+  onOpenAlerts?: () => void;
   onConfigureFail2ban?: (agent: Agent, params: Fail2banConfigParams) => Promise<{ ok: boolean; error?: string }>;
 }) {
   const [range, setRange] = useState('1h');
@@ -241,6 +244,12 @@ export function ServerDetailPage({
               </>
             )}
           </div>
+          {onOpenAlerts && (
+            <Button variant="default" size="sm" onClick={onOpenAlerts}>
+              <Bell className="h-4 w-4 text-violet-500" />
+              Alertes
+            </Button>
+          )}
           {onOpenLogs && (
             <Button variant="default" size="sm" onClick={onOpenLogs}>
               <ScrollText className="h-4 w-4 text-violet-500" />
