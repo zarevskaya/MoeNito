@@ -7,6 +7,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"moenito/hub/internal/config"
+	"moenito/hub/internal/domain"
 	"moenito/hub/internal/service"
 )
 
@@ -63,19 +64,20 @@ func (h *AgentHandler) Get(w http.ResponseWriter, r *http.Request) {
 func (h *AgentHandler) Rename(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var body struct {
-		Name  *string   `json:"name"`
-		Notes *string   `json:"notes"`
-		Tags  *[]string `json:"tags"`
+		Name            *string                 `json:"name"`
+		Notes           *string                 `json:"notes"`
+		Tags            *[]string               `json:"tags"`
+		AlertExclusions *domain.AlertExclusions `json:"alert_exclusions"`
 	}
 	if err := decodeJSON(r, &body, 16<<10); err != nil {
 		writeErr(w, http.StatusBadRequest, "Requête JSON invalide")
 		return
 	}
-	if body.Name == nil && body.Notes == nil && body.Tags == nil {
+	if body.Name == nil && body.Notes == nil && body.Tags == nil && body.AlertExclusions == nil {
 		writeErr(w, http.StatusBadRequest, "Aucun champ à mettre à jour")
 		return
 	}
-	if err := h.agents.UpdateProfile(r.Context(), id, body.Name, body.Notes, body.Tags); err != nil {
+	if err := h.agents.UpdateProfile(r.Context(), id, body.Name, body.Notes, body.Tags, body.AlertExclusions); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

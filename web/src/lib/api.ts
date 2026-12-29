@@ -218,6 +218,11 @@ export interface SecurityModulesConfig {
   insights_services: boolean;
 }
 
+export interface AlertExclusions {
+  disks?: string[];
+  containers?: string[];
+}
+
 export interface Agent {
   id: string;
   name: string;
@@ -235,6 +240,7 @@ export interface Agent {
   maintenance_until?: number;
   notes?: string;
   tags?: string[];
+  alert_exclusions?: AlertExclusions;
   uptime_7d?: number;
   uptime_30d?: number;
   created_at: number;
@@ -265,6 +271,7 @@ export interface MetricPoint {
 export interface AlertRule {
   id: string;
   agent_id: string | null;
+  target_tag?: string;
   metric:
     | 'cpu_pct'
     | 'mem_pct'
@@ -279,6 +286,7 @@ export interface AlertRule {
   operator: 'gt' | 'gte' | 'lt' | 'lte';
   threshold: number;
   for_seconds: number;
+  severity?: 'auto' | 'warning' | 'critical';
   enabled: boolean;
   created_at: number;
 }
@@ -308,6 +316,37 @@ export interface AlertEventsResponse {
   events: AlertEvent[];
   total: number;
   counts: AlertEventCounts;
+}
+
+export interface HTTPProbeCheck {
+  id: number;
+  probe_id: string;
+  up: boolean;
+  status_code: number;
+  latency_ms: number;
+  error?: string;
+  checked_at: number;
+}
+
+export interface HTTPProbe {
+  id: string;
+  name: string;
+  url: string;
+  interval_sec: number;
+  timeout_sec: number;
+  expected_status: number;
+  tls_warn_days: number;
+  enabled: boolean;
+  last_status: 'pending' | 'up' | 'down';
+  last_code: number;
+  last_latency_ms: number;
+  last_error?: string;
+  tls_expiry_at?: number;
+  last_checked_at: number;
+  uptime_24h?: number;
+  recent_checks?: HTTPProbeCheck[];
+  created_at: number;
+  updated_at: number;
 }
 
 export interface NotificationChannel {
@@ -386,8 +425,10 @@ export const api = {
   listAgents: () => req<{ agents: Agent[] }>('GET', '/api/v1/agents'),
   createAgent: (name: string) => req<{ agent: Agent; token: string; compose_snippet: string }>('POST', '/api/v1/agents', { name }),
   renameAgent: (id: string, name: string) => req('PATCH', `/api/v1/agents/${encodeURIComponent(id)}`, { name }),
-  updateAgentProfile: (id: string, patch: { name?: string; notes?: string; tags?: string[] }) =>
-    req<{ ok: boolean }>('PATCH', `/api/v1/agents/${encodeURIComponent(id)}`, patch),
+  updateAgentProfile: (
+    id: string,
+    patch: { name?: string; notes?: string; tags?: string[]; alert_exclusions?: AlertExclusions },
+  ) => req<{ ok: boolean }>('PATCH', `/api/v1/agents/${encodeURIComponent(id)}`, patch),
   setAgentMaintenance: (id: string, opts: { duration_minutes?: number; until?: number }) =>
     req<{ ok: boolean; maintenance_until: number }>('POST', `/api/v1/agents/${encodeURIComponent(id)}/maintenance`, opts),
   deleteAgent: (id: string) => req('DELETE', `/api/v1/agents/${encodeURIComponent(id)}`),
@@ -433,6 +474,30 @@ export const api = {
   deleteAlertEvent: (id: number) => req<{ ok: boolean; deleted: boolean }>('DELETE', `/api/v1/alerts/events/${id}`),
   purgeAlertEvents: (scope: 'resolved' | 'all') =>
     req<{ ok: boolean; deleted: number }>('DELETE', `/api/v1/alerts/events?scope=${encodeURIComponent(scope)}`),
+
+  listProbes: () => req<{ probes: HTTPProbe[] }>('GET', '/api/v1/probes'),
+  createProbe: (payload: {
+    name: string;
+    url: string;
+    interval_sec: number;
+    timeout_sec: number;
+    expected_status: number;
+    tls_warn_days: number;
+  }) => req<HTTPProbe>('POST', '/api/v1/probes', payload),
+  updateProbe: (
+    id: string,
+    payload: {
+      name: string;
+      url: string;
+      interval_sec: number;
+      timeout_sec: number;
+      expected_status: number;
+      tls_warn_days: number;
+      enabled?: boolean;
+    },
+  ) => req<HTTPProbe>('PUT', `/api/v1/probes/${encodeURIComponent(id)}`, payload),
+  deleteProbe: (id: string) => req<{ ok: boolean }>('DELETE', `/api/v1/probes/${encodeURIComponent(id)}`),
+  checkProbeNow: (id: string) => req<HTTPProbe>('POST', `/api/v1/probes/${encodeURIComponent(id)}/check`),
 
   getSettings: () => req<{ settings: Record<string, unknown>; channels: NotificationChannel[]; retention: { raw_hours: number; '5m_days': number; '1h_days': number } }>('GET', '/api/v1/settings'),
   updateSettings: (patch: Record<string, unknown>) => req<{ ok: boolean }>('PUT', '/api/v1/settings', patch),

@@ -28,7 +28,7 @@ type AlertRepo struct{ db *sql.DB }
 func NewAlertRepo(db *sql.DB) *AlertRepo { return &AlertRepo{db: db} }
 
 func (r *AlertRepo) ListRules(ctx context.Context) ([]domain.AlertRule, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT id, agent_id, metric, operator, threshold, for_seconds, enabled, created_at, updated_at FROM alert_rules ORDER BY created_at DESC`)
+	rows, err := r.db.QueryContext(ctx, `SELECT id, agent_id, target_tag, metric, operator, threshold, for_seconds, severity, enabled, created_at, updated_at FROM alert_rules ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -38,12 +38,15 @@ func (r *AlertRepo) ListRules(ctx context.Context) ([]domain.AlertRule, error) {
 		var ru domain.AlertRule
 		var agentID sql.NullString
 		var en int
-		if err := rows.Scan(&ru.ID, &agentID, &ru.Metric, &ru.Operator, &ru.Threshold, &ru.ForSeconds, &en, &ru.CreatedAt, &ru.UpdatedAt); err != nil {
+		if err := rows.Scan(&ru.ID, &agentID, &ru.TargetTag, &ru.Metric, &ru.Operator, &ru.Threshold, &ru.ForSeconds, &ru.Severity, &en, &ru.CreatedAt, &ru.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if agentID.Valid {
 			v := agentID.String
 			ru.AgentID = &v
+		}
+		if ru.Severity == "" {
+			ru.Severity = "auto"
 		}
 		ru.Enabled = en == 1
 		out = append(out, ru)
@@ -56,9 +59,12 @@ func (r *AlertRepo) CreateRule(ctx context.Context, ru domain.AlertRule) error {
 	if ru.Enabled {
 		en = 1
 	}
+	if ru.Severity == "" {
+		ru.Severity = "auto"
+	}
 	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO alert_rules (id, agent_id, metric, operator, threshold, for_seconds, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ru.ID, ru.AgentID, ru.Metric, ru.Operator, ru.Threshold, ru.ForSeconds, en, ru.CreatedAt, ru.UpdatedAt)
+		`INSERT INTO alert_rules (id, agent_id, target_tag, metric, operator, threshold, for_seconds, severity, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ru.ID, ru.AgentID, ru.TargetTag, ru.Metric, ru.Operator, ru.Threshold, ru.ForSeconds, ru.Severity, en, ru.CreatedAt, ru.UpdatedAt)
 	return err
 }
 
@@ -67,18 +73,23 @@ func (r *AlertRepo) UpsertRule(ctx context.Context, ru domain.AlertRule) error {
 	if ru.Enabled {
 		en = 1
 	}
+	if ru.Severity == "" {
+		ru.Severity = "auto"
+	}
 	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO alert_rules (id, agent_id, metric, operator, threshold, for_seconds, enabled, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO alert_rules (id, agent_id, target_tag, metric, operator, threshold, for_seconds, severity, enabled, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(id) DO UPDATE SET
 		   agent_id=excluded.agent_id,
+		   target_tag=excluded.target_tag,
 		   metric=excluded.metric,
 		   operator=excluded.operator,
 		   threshold=excluded.threshold,
 		   for_seconds=excluded.for_seconds,
+		   severity=excluded.severity,
 		   enabled=excluded.enabled,
 		   updated_at=excluded.updated_at`,
-		ru.ID, ru.AgentID, ru.Metric, ru.Operator, ru.Threshold, ru.ForSeconds, en, ru.CreatedAt, ru.UpdatedAt)
+		ru.ID, ru.AgentID, ru.TargetTag, ru.Metric, ru.Operator, ru.Threshold, ru.ForSeconds, ru.Severity, en, ru.CreatedAt, ru.UpdatedAt)
 	return err
 }
 
@@ -87,8 +98,8 @@ func (r *AlertRepo) GetRuleByID(ctx context.Context, id string) (*domain.AlertRu
 	var agentID sql.NullString
 	var en int
 	err := r.db.QueryRowContext(ctx,
-		`SELECT id, agent_id, metric, operator, threshold, for_seconds, enabled, created_at, updated_at FROM alert_rules WHERE id=?`,
-		id).Scan(&ru.ID, &agentID, &ru.Metric, &ru.Operator, &ru.Threshold, &ru.ForSeconds, &en, &ru.CreatedAt, &ru.UpdatedAt)
+		`SELECT id, agent_id, target_tag, metric, operator, threshold, for_seconds, severity, enabled, created_at, updated_at FROM alert_rules WHERE id=?`,
+		id).Scan(&ru.ID, &agentID, &ru.TargetTag, &ru.Metric, &ru.Operator, &ru.Threshold, &ru.ForSeconds, &ru.Severity, &en, &ru.CreatedAt, &ru.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -99,6 +110,9 @@ func (r *AlertRepo) GetRuleByID(ctx context.Context, id string) (*domain.AlertRu
 		v := agentID.String
 		ru.AgentID = &v
 	}
+	if ru.Severity == "" {
+		ru.Severity = "auto"
+	}
 	ru.Enabled = en == 1
 	return &ru, nil
 }
@@ -108,9 +122,12 @@ func (r *AlertRepo) UpdateRule(ctx context.Context, ru domain.AlertRule) (bool, 
 	if ru.Enabled {
 		en = 1
 	}
+	if ru.Severity == "" {
+		ru.Severity = "auto"
+	}
 	res, err := r.db.ExecContext(ctx,
-		`UPDATE alert_rules SET agent_id=?, metric=?, operator=?, threshold=?, for_seconds=?, enabled=?, updated_at=? WHERE id=?`,
-		ru.AgentID, ru.Metric, ru.Operator, ru.Threshold, ru.ForSeconds, en, ru.UpdatedAt, ru.ID)
+		`UPDATE alert_rules SET agent_id=?, target_tag=?, metric=?, operator=?, threshold=?, for_seconds=?, severity=?, enabled=?, updated_at=? WHERE id=?`,
+		ru.AgentID, ru.TargetTag, ru.Metric, ru.Operator, ru.Threshold, ru.ForSeconds, ru.Severity, en, ru.UpdatedAt, ru.ID)
 	if err != nil {
 		return false, err
 	}

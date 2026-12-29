@@ -24,6 +24,11 @@ type Session struct {
 	CreatedAt  int64
 }
 
+type AlertExclusions struct {
+	Disks      []string `json:"disks,omitempty"`
+	Containers []string `json:"containers,omitempty"`
+}
+
 type Agent struct {
 	ID               string                     `json:"id"`
 	Name             string                     `json:"name"`
@@ -42,6 +47,7 @@ type Agent struct {
 	MaintenanceUntil int64                      `json:"maintenance_until"`
 	Notes            string                     `json:"notes"`
 	Tags             []string                   `json:"tags"`
+	AlertExclusions  AlertExclusions            `json:"alert_exclusions"`
 	Uptime7d         *float64                   `json:"uptime_7d,omitempty"`
 	Uptime30d        *float64                   `json:"uptime_30d,omitempty"`
 	CreatedAt        int64                      `json:"created_at"`
@@ -67,11 +73,13 @@ type MetricPoint struct {
 
 type AlertRule struct {
 	ID         string  `json:"id"`
-	AgentID    *string `json:"agent_id"` // nil = règle globale
-	Metric     string  `json:"metric"`   // cpu_pct | mem_pct | disk_used_pct | load_1 | offline
+	AgentID    *string `json:"agent_id"` // nil = règle globale (ou ciblée par tag)
+	TargetTag  string  `json:"target_tag,omitempty"`
+	Metric     string  `json:"metric"`   // cpu_pct | mem_pct | disk_used_pct | load_1 | offline | ...
 	Operator   string  `json:"operator"` // gt | gte | lt | lte
 	Threshold  float64 `json:"threshold"`
 	ForSeconds int     `json:"for_seconds"`
+	Severity   string  `json:"severity"` // auto | warning | critical
 	Enabled    bool    `json:"enabled"`
 	CreatedAt  int64   `json:"created_at"`
 	UpdatedAt  int64   `json:"updated_at"`
@@ -102,4 +110,35 @@ type NotificationChannel struct {
 	Events    []string `json:"events"`
 	CreatedAt int64    `json:"created_at"`
 	UpdatedAt int64    `json:"updated_at"`
+}
+
+type HTTPProbe struct {
+	ID             string           `json:"id"`
+	Name           string           `json:"name"`
+	URL            string           `json:"url"`
+	IntervalSec    int              `json:"interval_sec"`
+	TimeoutSec     int              `json:"timeout_sec"`
+	ExpectedStatus int              `json:"expected_status"`
+	TLSWarnDays    int              `json:"tls_warn_days"`
+	Enabled        bool             `json:"enabled"`
+	LastStatus     string           `json:"last_status"` // pending | up | down
+	LastCode       int              `json:"last_code"`
+	LastLatencyMs  int64            `json:"last_latency_ms"`
+	LastError      string           `json:"last_error,omitempty"`
+	TLSExpiryAt    int64            `json:"tls_expiry_at,omitempty"`
+	LastCheckedAt  int64            `json:"last_checked_at"`
+	Uptime24h      *float64         `json:"uptime_24h,omitempty"`
+	RecentChecks   []HTTPProbeCheck `json:"recent_checks,omitempty"`
+	CreatedAt      int64            `json:"created_at"`
+	UpdatedAt      int64            `json:"updated_at"`
+}
+
+type HTTPProbeCheck struct {
+	ID         int64  `json:"id"`
+	ProbeID    string `json:"probe_id"`
+	Up         bool   `json:"up"`
+	StatusCode int    `json:"status_code"`
+	LatencyMs  int64  `json:"latency_ms"`
+	Error      string `json:"error,omitempty"`
+	CheckedAt  int64  `json:"checked_at"`
 }

@@ -38,12 +38,26 @@ function defaultThresholdFor(m: AlertRule['metric']): string {
 }
 
 interface RuleDraft {
-  agentId: string;
+  target: string; // "" = Tous | "tag:<name>" | "<agent_id>"
   metric: AlertRule['metric'];
   operator: AlertRule['operator'];
   threshold: string;
   forSec: string;
+  severity: 'auto' | 'warning' | 'critical';
   enabled: boolean;
+}
+
+function parseRuleTarget(target: string): { agent_id: string | null; target_tag: string } {
+  if (target.startsWith('tag:')) {
+    return { agent_id: null, target_tag: target.slice(4) };
+  }
+  return { agent_id: target || null, target_tag: '' };
+}
+
+function ruleToTabKey(ru: AlertRule): string {
+  if (ru.agent_id) return ru.agent_id;
+  if (ru.target_tag) return `tag:${ru.target_tag}`;
+  return 'all';
 }
 
 export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: () => void }) {
@@ -54,11 +68,12 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
   const [loadingEvents, setLoadingEvents] = useState(false);
 
   // Formulaire de création
-  const [agentId, setAgentId] = useState('');
+  const [target, setTarget] = useState('');
   const [metric, setMetric] = useState<AlertRule['metric']>('cpu_pct');
   const [operator, setOperator] = useState<AlertRule['operator']>('gt');
   const [threshold, setThreshold] = useState('90');
   const [forSec, setForSec] = useState('300');
+  const [severity, setSeverity] = useState<'auto' | 'warning' | 'critical'>('auto');
 
   // Édition inline d'une règle & onglets par serveur
   const [activeRuleTab, setActiveRuleTab] = useState<string>('all');
@@ -128,22 +143,51 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
     );
   }, [loadEvents]);
 
-  const globalRules = useMemo(() => rules.filter((ru) => !ru.agent_id), [rules]);
+  const allTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const a of agents) {
+      for (const t of a.tags || []) set.add(t);
+    }
+    for (const ru of rules) {
+      if (ru.target_tag) set.add(ru.target_tag);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'fr', { sensitivity: 'base' }));
+  }, [agents, rules]);
+
+  const globalRules = useMemo(() => rules.filter((ru) => !ru.agent_id && !ru.target_tag), [rules]);
 
   const serverTabs = useMemo(() => {
-    const countsByAgent = new Map<string, number>();
+    const countsByKey = new Map<string, { id: string; name: string; count: number; isTag: boolean }>();
     for (const ru of rules) {
       if (ru.agent_id) {
-        countsByAgent.set(ru.agent_id, (countsByAgent.get(ru.agent_id) || 0) + 1);
+        const cur = countsByKey.get(ru.agent_id);
+        if (cur) cur.count++;
+        else {
+          countsByKey.set(ru.agent_id, {
+            id: ru.agent_id,
+            name: agents.find((a) => a.id === ru.agent_id)?.name || ru.agent_id,
+            count: 1,
+            isTag: false,
+          });
+        }
+      } else if (ru.target_tag) {
+        const k = `tag:${ru.target_tag}`;
+        const cur = countsByKey.get(k);
+        if (cur) cur.count++;
+        else {
+          countsByKey.set(k, {
+            id: k,
+            name: `Tag : ${ru.target_tag}`,
+            count: 1,
+            isTag: true,
+          });
+        }
       }
     }
-    return Array.from(countsByAgent.entries())
-      .map(([id, count]) => ({
-        id,
-        name: agents.find((a) => a.id === id)?.name || id,
-        count,
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
+    return Array.from(countsByKey.values()).sort((a, b) => {
+      if (a.isTag !== b.isTag) return a.isTag ? -1 : 1;
+      return a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' });
+    });
   }, [rules, agents]);
 
   useEffect(() => {
@@ -153,13 +197,13 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
   }, [activeRuleTab, serverTabs]);
 
   const visibleRules = useMemo(
-    () => (activeRuleTab === 'all' ? globalRules : rules.filter((ru) => ru.agent_id === activeRuleTab)),
+    () => (activeRuleTab === 'all' ? globalRules : rules.filter((ru) => ruleToTabKey(ru) === activeRuleTab)),
     [activeRuleTab, globalRules, rules],
   );
 
   const selectRuleTab = (tabId: string) => {
     setActiveRuleTab(tabId);
-    setAgentId(tabId === 'all' ? '' : tabId);
+    setTarget(tabId === 'all' ? '' : tabId);
     setConfirmDeleteRuleId(null);
   };
 
@@ -175,14 +219,17 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
     e.preventDefault();
     setError('');
     try {
+      const parsed = parseRuleTarget(target);
       await api.createRule({
-        agent_id: agentId || null,
+        agent_id: parsed.agent_id,
+        target_tag: parsed.target_tag || undefined,
         metric,
         operator: BINARY_METRICS.has(metric) || FIXED_GT_METRICS.has(metric) ? 'gt' : operator,
         threshold: BINARY_METRICS.has(metric) ? 0 : Number(threshold) || 0,
         for_seconds: Math.max(0, Number(forSec) || 0),
+        severity,
       });
-      setActiveRuleTab(agentId || 'all');
+      setActiveRuleTab(target || 'all');
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible de créer la règle');
@@ -193,11 +240,12 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
     setConfirmDeleteRuleId(null);
     setEditingId(ru.id);
     setEditDraft({
-      agentId: ru.agent_id || '',
+      target: ru.agent_id ? ru.agent_id : ru.target_tag ? `tag:${ru.target_tag}` : '',
       metric: ru.metric,
       operator: ru.operator || 'gt',
       threshold: String(ru.threshold ?? 0),
       forSec: String(ru.for_seconds ?? 60),
+      severity: ru.severity || 'auto',
       enabled: ru.enabled,
     });
   };
@@ -212,15 +260,18 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
     if (!editingId || !editDraft) return;
     setError('');
     try {
+      const parsed = parseRuleTarget(editDraft.target);
       await api.updateRule(editingId, {
-        agent_id: editDraft.agentId || null,
+        agent_id: parsed.agent_id,
+        target_tag: parsed.target_tag || undefined,
         metric: editDraft.metric,
         operator: BINARY_METRICS.has(editDraft.metric) || FIXED_GT_METRICS.has(editDraft.metric) ? 'gt' : editDraft.operator,
         threshold: BINARY_METRICS.has(editDraft.metric) ? 0 : Number(editDraft.threshold) || 0,
         for_seconds: Math.max(0, Number(editDraft.forSec) || 0),
+        severity: editDraft.severity,
         enabled: editDraft.enabled,
       });
-      const nextTab = editDraft.agentId || 'all';
+      const nextTab = editDraft.target || 'all';
       setEditingId(null);
       setEditDraft(null);
       setActiveRuleTab(nextTab);
@@ -308,16 +359,27 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
 
       {/* Création d'une règle */}
       <Card className="p-4">
-        <form onSubmit={create} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+        <form onSubmit={create} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-end">
           <div>
-            <label className="block text-xs text-zinc-500 mb-1">Serveur</label>
-            <Select className="w-full" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+            <label className="block text-xs text-zinc-500 mb-1">Cible</label>
+            <Select className="w-full" value={target} onChange={(e) => setTarget(e.target.value)}>
               <option value="">Tous les serveurs</option>
-              {agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
+              {allTags.length > 0 && (
+                <optgroup label="Par tag">
+                  {allTags.map((t) => (
+                    <option key={`tag:${t}`} value={`tag:${t}`}>
+                      Tag : {t}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              <optgroup label="Serveurs">
+                {agents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </optgroup>
             </Select>
           </div>
           <div>
@@ -355,8 +417,20 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
             />
           </div>
           <div>
-            <label className="block text-xs text-zinc-500 mb-1">Pendant (secondes)</label>
+            <label className="block text-xs text-zinc-500 mb-1">Pendant (s)</label>
             <Input type="number" min="0" max="86400" value={forSec} onChange={(e) => setForSec(e.target.value)} />
+          </div>
+          <div>
+            <label className="block text-xs text-zinc-500 mb-1">Sévérité</label>
+            <Select
+              className="w-full"
+              value={severity}
+              onChange={(e) => setSeverity(e.target.value as 'auto' | 'warning' | 'critical')}
+            >
+              <option value="auto">Auto</option>
+              <option value="warning">Avertissement</option>
+              <option value="critical">Critique</option>
+            </Select>
           </div>
           <Button type="submit" variant="primary" className="w-full">
             <Plus className="h-4 w-4" />
@@ -408,7 +482,11 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
           </p>
         ) : (
           visibleRules.map((ru) => {
-            const target = ru.agent_id ? agents.find((a) => a.id === ru.agent_id)?.name || ru.agent_id : 'Tous les serveurs';
+            const ruleTargetLabel = ru.agent_id
+              ? agents.find((a) => a.id === ru.agent_id)?.name || ru.agent_id
+              : ru.target_tag
+                ? `Tag : ${ru.target_tag}`
+                : 'Tous les serveurs';
             const isEditing = editingId === ru.id && editDraft !== null;
             const isConfirmingDelete = confirmDeleteRuleId === ru.id;
 
@@ -417,20 +495,31 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
               const editFixedGt = editIsBinary || FIXED_GT_METRICS.has(editDraft.metric);
               return (
                 <form key={ru.id} onSubmit={saveEdit} className="p-4 bg-zinc-50/70 dark:bg-zinc-900/50 space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
                     <div>
-                      <label className="block text-[11px] text-zinc-500 mb-1">Serveur</label>
+                      <label className="block text-[11px] text-zinc-500 mb-1">Cible</label>
                       <Select
                         className="w-full"
-                        value={editDraft.agentId}
-                        onChange={(e) => setEditDraft({ ...editDraft, agentId: e.target.value })}
+                        value={editDraft.target}
+                        onChange={(e) => setEditDraft({ ...editDraft, target: e.target.value })}
                       >
                         <option value="">Tous les serveurs</option>
-                        {agents.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name}
-                          </option>
-                        ))}
+                        {allTags.length > 0 && (
+                          <optgroup label="Par tag">
+                            {allTags.map((t) => (
+                              <option key={`tag:${t}`} value={`tag:${t}`}>
+                                Tag : {t}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        <optgroup label="Serveurs">
+                          {agents.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name}
+                            </option>
+                          ))}
+                        </optgroup>
                       </Select>
                     </div>
                     <div>
@@ -480,7 +569,7 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-zinc-500 mb-1">Pendant (secondes)</label>
+                      <label className="block text-[11px] text-zinc-500 mb-1">Pendant (s)</label>
                       <Input
                         type="number"
                         min="0"
@@ -488,6 +577,20 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
                         value={editDraft.forSec}
                         onChange={(e) => setEditDraft({ ...editDraft, forSec: e.target.value })}
                       />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-zinc-500 mb-1">Sévérité</label>
+                      <Select
+                        className="w-full"
+                        value={editDraft.severity}
+                        onChange={(e) =>
+                          setEditDraft({ ...editDraft, severity: e.target.value as 'auto' | 'warning' | 'critical' })
+                        }
+                      >
+                        <option value="auto">Auto</option>
+                        <option value="warning">Avertissement</option>
+                        <option value="critical">Critique</option>
+                      </Select>
                     </div>
                   </div>
                   <div className="flex items-center justify-end gap-2">
@@ -507,7 +610,7 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
             return (
               <div key={ru.id} className="p-4 flex flex-wrap items-center justify-between gap-2 text-sm">
                 <div className={`flex items-center gap-2 flex-wrap ${ru.enabled ? '' : 'opacity-60'}`}>
-                  <Badge tone="accent">{target}</Badge>
+                  <Badge tone="accent">{ruleTargetLabel}</Badge>
                   <span className="font-medium">{METRICS[ru.metric] || ru.metric}</span>
                   {!BINARY_METRICS.has(ru.metric) && (
                     <span className="font-mono text-xs text-zinc-500">
@@ -515,6 +618,11 @@ export function AlertsPage({ agents, onRefresh }: { agents: Agent[]; onRefresh: 
                     </span>
                   )}
                   <span className="text-xs text-zinc-500">pendant {fmtDuration(ru.for_seconds)}</span>
+                  {ru.severity && ru.severity !== 'auto' && (
+                    <Badge tone={ru.severity === 'critical' ? 'err' : 'warn'}>
+                      {ru.severity === 'critical' ? 'Critique' : 'Avertissement'}
+                    </Badge>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   <Button size="sm" variant={ru.enabled ? 'default' : 'ghost'} onClick={() => void toggleRule(ru)}>

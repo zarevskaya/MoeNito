@@ -1,6 +1,6 @@
 .PHONY: help build-web build-hub build-agent build test test-go tidy
 
-VERSION ?= 0.9.4
+VERSION ?= 1.0.0
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
 help:

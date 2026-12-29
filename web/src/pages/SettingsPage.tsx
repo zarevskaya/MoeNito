@@ -60,16 +60,17 @@ const EVENT_LABELS: Record<string, string> = {
   online: 'En ligne',
 };
 
-function parseChannelConfig(raw: string): { url: string; priority: number; chat_id: string } {
+function parseChannelConfig(raw: string): { url: string; priority: number; chat_id: string; min_severity: string } {
   try {
     const obj = JSON.parse(raw || '{}');
     return {
       url: typeof obj.url === 'string' ? obj.url : '',
       priority: typeof obj.priority === 'number' && obj.priority > 0 ? obj.priority : 6,
       chat_id: typeof obj.chat_id === 'string' ? obj.chat_id : '',
+      min_severity: typeof obj.min_severity === 'string' ? obj.min_severity : '',
     };
   } catch {
-    return { url: '', priority: 6, chat_id: '' };
+    return { url: '', priority: 6, chat_id: '', min_severity: '' };
   }
 }
 
@@ -164,6 +165,7 @@ export function SettingsPage({
   const [chatId, setChatId] = useState('');
   const [secret, setSecret] = useState('');
   const [priority, setPriority] = useState(6);
+  const [minSeverity, setMinSeverity] = useState('');
   const [events, setEvents] = useState<string[]>(['alert.triggered', 'alert.resolved', 'agent.offline', 'agent.online']);
   const [saving, setSaving] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -227,6 +229,7 @@ export function SettingsPage({
     setUrl(cfg.url);
     setChatId(cfg.chat_id);
     setPriority(cfg.priority);
+    setMinSeverity(cfg.min_severity);
     setSecret('');
     setEvents(normalizeEvents(c.events));
     setFeedback(null);
@@ -293,6 +296,7 @@ export function SettingsPage({
         config_json: JSON.stringify({
           ...(kind === 'telegram' ? { chat_id: chatId.trim() } : { url: url.trim() }),
           ...(kind === 'gotify' ? { priority } : {}),
+          ...(minSeverity ? { min_severity: minSeverity } : {}),
         }),
         secret: secret.trim() || undefined,
         events,
@@ -876,6 +880,14 @@ export function SettingsPage({
                       />
                     </div>
                   )}
+                  <div className="sm:col-span-3">
+                    <label className="block text-xs font-medium text-zinc-500 mb-1">Sévérité minimale des alertes</label>
+                    <Select className="w-full" value={minSeverity} onChange={(e) => setMinSeverity(e.target.value)}>
+                      <option value="">Toutes (info, avertissement, critique)</option>
+                      <option value="warning">Avertissement et Critique uniquement</option>
+                      <option value="critical">Critique uniquement</option>
+                    </Select>
+                  </div>
                 </div>
               )}
 

@@ -22,6 +22,7 @@ const UpdatesPage = lazy(() => import('./pages/UpdatesPage').then((m) => ({ defa
 const NodesPage = lazy(() => import('./pages/NodesPage').then((m) => ({ default: m.NodesPage })));
 const LogsPage = lazy(() => import('./pages/LogsPage').then((m) => ({ default: m.LogsPage })));
 const AlertsPage = lazy(() => import('./pages/AlertsPage').then((m) => ({ default: m.AlertsPage })));
+const ProbesPage = lazy(() => import('./pages/ProbesPage').then((m) => ({ default: m.ProbesPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 export function App() {
@@ -555,6 +556,8 @@ export function App() {
           />
         ) : nav === 'alerts' ? (
           <AlertsPage agents={agents} onRefresh={loadFiring} />
+        ) : nav === 'probes' ? (
+          <ProbesPage />
         ) : (
           <SettingsPage
             uiPrefs={uiPrefs}
@@ -566,7 +569,7 @@ export function App() {
               void loadSettings();
               void loadFiring();
             }}
-            version={auth.version || '0.9.4'}
+            version={auth.version || '1.0.0'}
           />
         )}
       </Suspense>

@@ -1,7 +1,7 @@
 import React from 'react';
-import { Activity, ArrowUpCircle, Bell, LogOut, Moon, ScrollText, Server, Settings, Sun } from 'lucide-react';
+import { Activity, ArrowUpCircle, Bell, Globe, LogOut, Moon, ScrollText, Server, Settings, Sun } from 'lucide-react';
 
-export type NavKey = 'dashboard' | 'updates' | 'nodes' | 'logs' | 'alerts' | 'settings';
+export type NavKey = 'dashboard' | 'updates' | 'nodes' | 'logs' | 'alerts' | 'probes' | 'settings';
 
 const NAV_ITEMS: { key: NavKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { key: 'dashboard', label: 'Tableau de bord', icon: Activity },
@@ -9,6 +9,7 @@ const NAV_ITEMS: { key: NavKey; label: string; icon: React.ComponentType<{ class
   { key: 'nodes', label: 'Nœuds', icon: Server },
   { key: 'logs', label: 'Logs', icon: ScrollText },
   { key: 'alerts', label: 'Alertes', icon: Bell },
+  { key: 'probes', label: 'Sondes', icon: Globe },
   { key: 'settings', label: 'Paramètres', icon: Settings },
 ];
 

@@ -54,10 +54,27 @@ func validateRuleParams(metric, operator string, forSec int) (string, int, error
 	return operator, forSec, nil
 }
 
+func normalizeSeverity(sev string) string {
+	switch strings.ToLower(strings.TrimSpace(sev)) {
+	case "warning", "critical":
+		return strings.ToLower(strings.TrimSpace(sev))
+	default:
+		return "auto"
+	}
+}
+
 func (s *AlertService) CreateRule(ctx context.Context, agentID *string, metric, operator string, threshold float64, forSec int) (*domain.AlertRule, error) {
+	return s.CreateRuleWithOptions(ctx, agentID, "", metric, operator, threshold, forSec, "auto")
+}
+
+func (s *AlertService) CreateRuleWithOptions(ctx context.Context, agentID *string, targetTag, metric, operator string, threshold float64, forSec int, severity string) (*domain.AlertRule, error) {
 	operator, forSec, err := validateRuleParams(metric, operator, forSec)
 	if err != nil {
 		return nil, err
+	}
+	targetTag = strings.TrimSpace(targetTag)
+	if agentID != nil && *agentID != "" {
+		targetTag = ""
 	}
 	idBytes := make([]byte, 8)
 	_, _ = rand.Read(idBytes)
@@ -65,10 +82,12 @@ func (s *AlertService) CreateRule(ctx context.Context, agentID *string, metric, 
 	ru := domain.AlertRule{
 		ID:         hex.EncodeToString(idBytes),
 		AgentID:    agentID,
+		TargetTag:  targetTag,
 		Metric:     metric,
 		Operator:   operator,
 		Threshold:  threshold,
 		ForSeconds: forSec,
+		Severity:   normalizeSeverity(severity),
 		Enabled:    true,
 		CreatedAt:  now,
 		UpdatedAt:  now,
@@ -81,6 +100,10 @@ func (s *AlertService) CreateRule(ctx context.Context, agentID *string, metric, 
 }
 
 func (s *AlertService) UpdateRule(ctx context.Context, id string, agentID *string, metric, operator string, threshold float64, forSec int, enabled *bool) (*domain.AlertRule, error) {
+	return s.UpdateRuleWithOptions(ctx, id, agentID, "", metric, operator, threshold, forSec, "", enabled)
+}
+
+func (s *AlertService) UpdateRuleWithOptions(ctx context.Context, id string, agentID *string, targetTag, metric, operator string, threshold float64, forSec int, severity string, enabled *bool) (*domain.AlertRule, error) {
 	existing, err := s.repo.GetRuleByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -92,6 +115,14 @@ func (s *AlertService) UpdateRule(ctx context.Context, id string, agentID *strin
 	if err != nil {
 		return nil, err
 	}
+	targetTag = strings.TrimSpace(targetTag)
+	if agentID != nil && *agentID != "" {
+		targetTag = ""
+	}
+	sev := existing.Severity
+	if strings.TrimSpace(severity) != "" {
+		sev = normalizeSeverity(severity)
+	}
 	en := existing.Enabled
 	if enabled != nil {
 		en = *enabled
@@ -99,10 +130,12 @@ func (s *AlertService) UpdateRule(ctx context.Context, id string, agentID *strin
 	ru := domain.AlertRule{
 		ID:         existing.ID,
 		AgentID:    agentID,
+		TargetTag:  targetTag,
 		Metric:     metric,
 		Operator:   operator,
 		Threshold:  threshold,
 		ForSeconds: forSec,
+		Severity:   normalizeSeverity(sev),
 		Enabled:    en,
 		CreatedAt:  existing.CreatedAt,
 		UpdatedAt:  time.Now().Unix(),
@@ -253,11 +286,32 @@ func (s *AlertService) PurgeOldResolvedEvents(ctx context.Context, cutoff int64)
 	return s.repo.PurgeResolvedBefore(ctx, cutoff)
 }
 
+func ruleMatchesAgent(ru domain.AlertRule, agID string, agTags []string) bool {
+	if ru.AgentID != nil && *ru.AgentID != "" {
+		return *ru.AgentID == agID
+	}
+	if ru.TargetTag != "" {
+		for _, t := range agTags {
+			if strings.EqualFold(t, ru.TargetTag) {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
 // EvaluateMetrics vérifie toutes les règles actives applicables à cet agent.
 func (s *AlertService) EvaluateMetrics(ctx context.Context, ag domain.Agent, sys model.SystemMetrics, containers []model.ContainerStat, exts map[string]json.RawMessage, now int64) {
+	var excl domain.AlertExclusions
+	tags := ag.Tags
 	if s.agents != nil {
-		if until, err := s.agents.GetMaintenanceUntil(ctx, ag.ID); err == nil && until > now {
-			return
+		if ac, err := s.agents.GetAlertContext(ctx, ag.ID); err == nil {
+			if ac.MaintenanceUntil > now {
+				return
+			}
+			tags = ac.Tags
+			excl = ac.Exclusions
 		}
 	}
 	rules, err := s.ListRules(ctx)
@@ -268,10 +322,10 @@ func (s *AlertService) EvaluateMetrics(ctx context.Context, ag domain.Agent, sys
 		if !ru.Enabled || ru.Metric == "offline" {
 			continue
 		}
-		if ru.AgentID != nil && *ru.AgentID != "" && *ru.AgentID != ag.ID {
+		if !ruleMatchesAgent(ru, ag.ID, tags) {
 			continue
 		}
-		val, ok := extractMetric(ru.Metric, sys, containers, exts)
+		val, ok := extractMetricWithExclusions(ru.Metric, sys, containers, exts, excl)
 		if !ok {
 			continue
 		}
@@ -307,7 +361,7 @@ func (s *AlertService) CheckOfflineRules(ctx context.Context) {
 			if ag.Status == "pending" || ag.MaintenanceUntil > now {
 				continue
 			}
-			if ru.AgentID != nil && *ru.AgentID != "" && *ru.AgentID != ag.ID {
+			if !ruleMatchesAgent(ru, ag.ID, ag.Tags) {
 				continue
 			}
 			isOffline := ag.Status == "offline" || (ag.LastSeenAt > 0 && now-ag.LastSeenAt > int64(max(ru.ForSeconds, 30)))
@@ -363,7 +417,9 @@ func (s *AlertService) handleCondition(ctx context.Context, ru domain.AlertRule,
 
 	rid := ru.ID
 	sev := "warning"
-	if ru.Metric == "offline" || ru.Metric == "fail2ban_down" || (ru.Metric == "temp_max" && val >= 85) || val >= 95 {
+	if ru.Severity == "warning" || ru.Severity == "critical" {
+		sev = ru.Severity
+	} else if ru.Metric == "offline" || ru.Metric == "fail2ban_down" || (ru.Metric == "temp_max" && val >= 85) || val >= 95 {
 		sev = "critical"
 	}
 	msg := formatAlertMessage(ag.Name, ru, val)
@@ -395,6 +451,52 @@ func (s *AlertService) handleCondition(ctx context.Context, ru domain.AlertRule,
 			Message:   msg,
 			Timestamp: now,
 		})
+	}
+}
+
+func extractMetricWithExclusions(metric string, sys model.SystemMetrics, containers []model.ContainerStat, exts map[string]json.RawMessage, excl domain.AlertExclusions) (float64, bool) {
+	switch metric {
+	case "disk_used_pct":
+		if len(excl.Disks) > 0 && len(sys.Disks) > 0 {
+			exclSet := make(map[string]struct{}, len(excl.Disks))
+			for _, d := range excl.Disks {
+				exclSet[strings.ToLower(strings.TrimSpace(d))] = struct{}{}
+			}
+			var maxPct float64
+			found := false
+			for _, d := range sys.Disks {
+				if _, skip := exclSet[strings.ToLower(strings.TrimSpace(d.Mount))]; skip {
+					continue
+				}
+				found = true
+				if d.UsedPct > maxPct {
+					maxPct = d.UsedPct
+				}
+			}
+			if !found {
+				return 0, false
+			}
+			return maxPct, true
+		}
+		return sys.DiskUsedPct, true
+	case "docker_unhealthy":
+		exclSet := make(map[string]struct{}, len(excl.Containers))
+		for _, c := range excl.Containers {
+			exclSet[strings.ToLower(strings.TrimPrefix(strings.TrimSpace(c), "/"))] = struct{}{}
+		}
+		var bad float64
+		for _, c := range containers {
+			norm := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(c.Name), "/"))
+			if _, skip := exclSet[norm]; skip {
+				continue
+			}
+			if c.State != "running" || (c.Health != "" && c.Health != "healthy") {
+				bad++
+			}
+		}
+		return bad, true
+	default:
+		return extractMetric(metric, sys, containers, exts)
 	}
 }
 

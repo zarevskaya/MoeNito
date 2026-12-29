@@ -86,12 +86,16 @@ export function ServerDetailPage({
   const [editingMeta, setEditingMeta] = useState(false);
   const [notesDraft, setNotesDraft] = useState(agent.notes || '');
   const [tagsDraft, setTagsDraft] = useState((agent.tags || []).join(', '));
+  const [exclDisksDraft, setExclDisksDraft] = useState((agent.alert_exclusions?.disks || []).join(', '));
+  const [exclContainersDraft, setExclContainersDraft] = useState((agent.alert_exclusions?.containers || []).join(', '));
   const [metaBusy, setMetaBusy] = useState(false);
 
   useEffect(() => {
     setNotesDraft(agent.notes || '');
     setTagsDraft((agent.tags || []).join(', '));
-  }, [agent.id, agent.notes, agent.tags]);
+    setExclDisksDraft((agent.alert_exclusions?.disks || []).join(', '));
+    setExclContainersDraft((agent.alert_exclusions?.containers || []).join(', '));
+  }, [agent.id, agent.notes, agent.tags, agent.alert_exclusions]);
 
   const inMaintenance = Boolean(agent.maintenance_until && agent.maintenance_until > Math.floor(Date.now() / 1000));
   const outdated = isVersionOutdated(agent.agent_version, hubVersion);
@@ -113,11 +117,19 @@ export function ServerDetailPage({
     e.preventDefault();
     setMetaBusy(true);
     try {
-      const tags = tagsDraft
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean);
-      await api.updateAgentProfile(agent.id, { notes: notesDraft, tags });
+      const splitList = (raw: string) =>
+        raw
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean);
+      await api.updateAgentProfile(agent.id, {
+        notes: notesDraft,
+        tags: splitList(tagsDraft),
+        alert_exclusions: {
+          disks: splitList(exclDisksDraft),
+          containers: splitList(exclContainersDraft),
+        },
+      });
       setEditingMeta(false);
       onAgentUpdated?.();
     } catch (err) {
@@ -279,6 +291,22 @@ export function ServerDetailPage({
                   value={notesDraft}
                   onChange={(e) => setNotesDraft(e.target.value)}
                   placeholder="Ex. Serveur média 192.168.1.40 — Proxmox CT 104"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-zinc-500 mb-1">Disques exclus des alertes (points de montage)</label>
+                <Input
+                  value={exclDisksDraft}
+                  onChange={(e) => setExclDisksDraft(e.target.value)}
+                  placeholder="Ex. /mnt/backup, /srv/archive"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-zinc-500 mb-1">Conteneurs exclus des alertes Docker</label>
+                <Input
+                  value={exclContainersDraft}
+                  onChange={(e) => setExclContainersDraft(e.target.value)}
+                  placeholder="Ex. watchtower, backup-job"
                 />
               </div>
             </div>

@@ -193,7 +193,7 @@ func (s *AgentService) Rename(ctx context.Context, id, name string) error {
 	return s.agents.Rename(ctx, id, name, time.Now().Unix())
 }
 
-func (s *AgentService) UpdateProfile(ctx context.Context, id string, name *string, notes *string, tags *[]string) error {
+func (s *AgentService) UpdateProfile(ctx context.Context, id string, name *string, notes *string, tags *[]string, excl *domain.AlertExclusions) error {
 	if name != nil {
 		trimmed := strings.TrimSpace(*name)
 		if len(trimmed) < 1 || len(trimmed) > 64 {
@@ -209,29 +209,41 @@ func (s *AgentService) UpdateProfile(ctx context.Context, id string, name *strin
 		notes = &trimmed
 	}
 	if tags != nil {
-		seen := make(map[string]struct{})
-		clean := make([]string, 0, len(*tags))
-		for _, t := range *tags {
-			t = strings.TrimSpace(t)
-			if t == "" {
-				continue
-			}
-			if len(t) > 24 {
-				t = t[:24]
-			}
-			low := strings.ToLower(t)
-			if _, ok := seen[low]; ok {
-				continue
-			}
-			seen[low] = struct{}{}
-			clean = append(clean, t)
-			if len(clean) >= 8 {
-				break
-			}
-		}
+		clean := cleanStringList(*tags, 24, 8)
 		tags = &clean
 	}
-	return s.agents.UpdateProfile(ctx, id, name, notes, tags, time.Now().Unix())
+	if excl != nil {
+		cleaned := domain.AlertExclusions{
+			Disks:      cleanStringList(excl.Disks, 128, 32),
+			Containers: cleanStringList(excl.Containers, 128, 64),
+		}
+		excl = &cleaned
+	}
+	return s.agents.UpdateProfile(ctx, id, name, notes, tags, excl, time.Now().Unix())
+}
+
+func cleanStringList(in []string, maxLen, maxItems int) []string {
+	seen := make(map[string]struct{})
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if len(s) > maxLen {
+			s = s[:maxLen]
+		}
+		low := strings.ToLower(s)
+		if _, ok := seen[low]; ok {
+			continue
+		}
+		seen[low] = struct{}{}
+		out = append(out, s)
+		if len(out) >= maxItems {
+			break
+		}
+	}
+	return out
 }
 
 func (s *AgentService) SetMaintenance(ctx context.Context, id string, durationMinutes int, untilTS int64) (int64, error) {

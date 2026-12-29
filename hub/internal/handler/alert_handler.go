@@ -31,10 +31,12 @@ func (h *AlertHandler) ListRules(w http.ResponseWriter, r *http.Request) {
 func (h *AlertHandler) CreateRule(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		AgentID    *string `json:"agent_id"`
+		TargetTag  string  `json:"target_tag"`
 		Metric     string  `json:"metric"`
 		Operator   string  `json:"operator"`
 		Threshold  float64 `json:"threshold"`
 		ForSeconds int     `json:"for_seconds"`
+		Severity   string  `json:"severity"`
 	}
 	if err := decodeJSON(r, &body, 8<<10); err != nil {
 		writeErr(w, http.StatusBadRequest, "Requête JSON invalide")
@@ -43,7 +45,7 @@ func (h *AlertHandler) CreateRule(w http.ResponseWriter, r *http.Request) {
 	if body.AgentID != nil && *body.AgentID == "" {
 		body.AgentID = nil
 	}
-	ru, err := h.alerts.CreateRule(r.Context(), body.AgentID, body.Metric, body.Operator, body.Threshold, body.ForSeconds)
+	ru, err := h.alerts.CreateRuleWithOptions(r.Context(), body.AgentID, body.TargetTag, body.Metric, body.Operator, body.Threshold, body.ForSeconds, body.Severity)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -55,10 +57,12 @@ func (h *AlertHandler) UpdateRule(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var body struct {
 		AgentID    *string `json:"agent_id"`
+		TargetTag  string  `json:"target_tag"`
 		Metric     string  `json:"metric"`
 		Operator   string  `json:"operator"`
 		Threshold  float64 `json:"threshold"`
 		ForSeconds int     `json:"for_seconds"`
+		Severity   string  `json:"severity"`
 		Enabled    *bool   `json:"enabled"`
 	}
 	if err := decodeJSON(r, &body, 8<<10); err != nil {
@@ -68,7 +72,7 @@ func (h *AlertHandler) UpdateRule(w http.ResponseWriter, r *http.Request) {
 	if body.AgentID != nil && *body.AgentID == "" {
 		body.AgentID = nil
 	}
-	ru, err := h.alerts.UpdateRule(r.Context(), id, body.AgentID, body.Metric, body.Operator, body.Threshold, body.ForSeconds, body.Enabled)
+	ru, err := h.alerts.UpdateRuleWithOptions(r.Context(), id, body.AgentID, body.TargetTag, body.Metric, body.Operator, body.Threshold, body.ForSeconds, body.Severity, body.Enabled)
 	if err != nil {
 		status := http.StatusBadRequest
 		if strings.Contains(err.Error(), "introuvable") {

@@ -1,0 +1,3 @@
+ALTER TABLE alert_rules ADD COLUMN severity TEXT NOT NULL DEFAULT 'auto';
+ALTER TABLE alert_rules ADD COLUMN target_tag TEXT NOT NULL DEFAULT '';
+ALTER TABLE agents ADD COLUMN alert_exclusions TEXT NOT NULL DEFAULT '{}';

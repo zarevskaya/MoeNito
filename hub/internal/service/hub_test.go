@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"moenito/hub/internal/db"
+	"moenito/hub/internal/domain"
 	"moenito/hub/internal/hubstate"
 	"moenito/hub/internal/repository"
 	"moenito/hub/internal/service"
@@ -239,13 +240,56 @@ func TestAgentMaintenanceNotesTagsAndUptime(t *testing.T) {
 
 	notes := "OMV7 · 192.168.1.36"
 	tags := []string{"NAS", "Prod", "nas"} // "nas" doublon doit être dédupliqué
-	if err := agentSvc.UpdateProfile(ctx, ag.ID, nil, &notes, &tags); err != nil {
+	excl := domain.AlertExclusions{Disks: []string{"/mnt/backup"}, Containers: []string{"temp-worker"}}
+	if err := agentSvc.UpdateProfile(ctx, ag.ID, nil, &notes, &tags, &excl); err != nil {
 		t.Fatalf("update profile: %v", err)
 	}
 	fetched, err := agentSvc.Get(ctx, ag.ID)
-	if err != nil || fetched == nil || fetched.Notes != notes || len(fetched.Tags) != 2 {
+	if err != nil || fetched == nil || fetched.Notes != notes || len(fetched.Tags) != 2 || len(fetched.AlertExclusions.Disks) != 1 {
 		t.Fatalf("unexpected profile: %+v (err=%v)", fetched, err)
 	}
+
+	// Règle ciblée par tag "Prod" avec sévérité critical et test d'exclusion disque (/mnt/backup à 98% ignoré, / à 40%)
+	if _, err := alertSvc.CreateRuleWithOptions(ctx, nil, "Prod", "disk_used_pct", "gt", 85, 0, "critical"); err != nil {
+		t.Fatalf("create tag rule: %v", err)
+	}
+	if err := ingestSvc.HandleMetrics(ctx, *ag, time.Now().Unix(), &protocol.MetricsPayload{
+		System: model.SystemMetrics{
+			CPUPct:      10,
+			MemPct:      20,
+			DiskUsedPct: 98,
+			Disks: []model.DiskStat{
+				{Mount: "/", UsedPct: 40},
+				{Mount: "/mnt/backup", UsedPct: 98},
+			},
+		},
+	}); err != nil {
+		t.Fatalf("handle metrics with disk exclusion: %v", err)
+	}
+	evs, _ := alertSvc.ListEvents(ctx, 10)
+	if len(evs) != 0 {
+		t.Fatalf("expected 0 alerts because /mnt/backup is excluded, got %d", len(evs))
+	}
+
+	// Même règle mais / monte à 91% -> doit déclencher en sévérité critical via le tag "Prod"
+	if err := ingestSvc.HandleMetrics(ctx, *ag, time.Now().Unix(), &protocol.MetricsPayload{
+		System: model.SystemMetrics{
+			CPUPct:      10,
+			MemPct:      20,
+			DiskUsedPct: 91,
+			Disks: []model.DiskStat{
+				{Mount: "/", UsedPct: 91},
+				{Mount: "/mnt/backup", UsedPct: 98},
+			},
+		},
+	}); err != nil {
+		t.Fatalf("handle metrics trigger: %v", err)
+	}
+	evs, _ = alertSvc.ListEvents(ctx, 10)
+	if len(evs) != 1 || evs[0].Severity != "critical" {
+		t.Fatalf("expected 1 critical alert via tag rule, got %+v", evs)
+	}
+	_, _ = alertSvc.PurgeEvents(ctx, "all")
 
 	// Crée une règle CPU > 80% pendant 0s puis active le mode maintenance 60 min
 	if _, err := alertSvc.CreateRule(ctx, nil, "cpu_pct", "gt", 80, 0); err != nil {
@@ -260,7 +304,7 @@ func TestAgentMaintenanceNotesTagsAndUptime(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("handle metrics during maintenance: %v", err)
 	}
-	evs, _ := alertSvc.ListEvents(ctx, 10)
+	evs, _ = alertSvc.ListEvents(ctx, 10)
 	if len(evs) != 0 {
 		t.Fatalf("expected 0 alerts during maintenance, got %d", len(evs))
 	}

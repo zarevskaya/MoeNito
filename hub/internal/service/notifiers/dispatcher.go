@@ -27,9 +27,29 @@ import (
 
 // ChannelConfig représente les options stockées dans config_json.
 type ChannelConfig struct {
-	URL      string `json:"url"`
-	Priority int    `json:"priority,omitempty"`
-	ChatID   string `json:"chat_id,omitempty"`
+	URL         string `json:"url"`
+	Priority    int    `json:"priority,omitempty"`
+	ChatID      string `json:"chat_id,omitempty"`
+	MinSeverity string `json:"min_severity,omitempty"` // "" | "warning" | "critical"
+}
+
+func severityRank(s string) int {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "critical":
+		return 3
+	case "warning":
+		return 2
+	default:
+		return 1
+	}
+}
+
+func channelSeverityMatches(cfgJSON, evSeverity string) bool {
+	var cfg ChannelConfig
+	if err := json.Unmarshal([]byte(cfgJSON), &cfg); err != nil || cfg.MinSeverity == "" {
+		return true
+	}
+	return severityRank(evSeverity) >= severityRank(cfg.MinSeverity)
 }
 
 // SecretCipher chiffre/déchiffre les jetons des canaux de notification (AES-256-GCM).
@@ -228,6 +248,9 @@ func (d *ChannelDispatcher) Notify(ctx context.Context, ev domain.Event) error {
 			continue
 		}
 		if !eventMatches(item.Channel.Events, ev.Type) {
+			continue
+		}
+		if !channelSeverityMatches(item.Channel.Config, ev.Severity) {
 			continue
 		}
 		secret, decErr := d.cipher.Decrypt(item.Channel.ID, item.SecretEnc)

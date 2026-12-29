@@ -19,6 +19,7 @@ type RetentionService struct {
 	osJobs       *repository.OSJobRepo
 	connEvents   *repository.ConnEventRepo
 	alerts       *AlertService
+	probes       *ProbeService
 	db           *sql.DB
 	backupDir    string
 	backupKeep   int
@@ -31,6 +32,11 @@ type RetentionService struct {
 // SetConnEvents active la purge automatique des événements de connexion (> 30 jours).
 func (s *RetentionService) SetConnEvents(repo *repository.ConnEventRepo) {
 	s.connEvents = repo
+}
+
+// SetProbes active la purge automatique de l'historique des sondes HTTP (> 30 jours).
+func (s *RetentionService) SetProbes(svc *ProbeService) {
+	s.probes = svc
 }
 
 // SetAutoBackup active les sauvegardes SQLite automatiques quotidiennes avec rotation.
@@ -103,6 +109,9 @@ func (s *RetentionService) RunOnce(ctx context.Context) {
 	}
 	if s.alerts != nil {
 		_ = s.alerts.PurgeOldResolvedEvents(ctx, now-90*86400)
+	}
+	if s.probes != nil {
+		_ = s.probes.PurgeOldChecks(ctx, now-30*86400)
 	}
 	s.RunAutoBackupIfDue(ctx, time.Unix(now, 0))
 }

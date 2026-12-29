@@ -58,6 +58,7 @@ func main() {
 	alertRepo := repository.NewAlertRepo(sqlDB)
 	osJobRepo := repository.NewOSJobRepo(sqlDB)
 	connEventRepo := repository.NewConnEventRepo(sqlDB)
+	probeRepo := repository.NewProbeRepo(sqlDB)
 	settingsRepo := repository.NewSettingsRepo(sqlDB)
 
 	if err := agentRepo.MarkAllOffline(context.Background()); err != nil {
@@ -91,10 +92,12 @@ func main() {
 		logger.Warn("failed to mark orphan os jobs interrupted at startup", "error", err)
 	}
 	alertSvc := service.NewAlertService(alertRepo, agentRepo, bus)
+	probeSvc := service.NewProbeService(probeRepo, bus, logger)
 	ingestSvc := service.NewIngestService(agentRepo, metricsRepo, alertSvc, state, bus)
 	ingestSvc.SetConnEvents(connEventRepo)
 	retentionSvc := service.NewRetentionService(metricsRepo, sessionRepo, osJobRepo, alertSvc, cfg.RetentionRaw, cfg.Retention5m, cfg.Retention1h, logger)
 	retentionSvc.SetConnEvents(connEventRepo)
+	retentionSvc.SetProbes(probeSvc)
 	if cfg.DataDir != "" {
 		retentionSvc.SetAutoBackup(sqlDB, filepath.Join(cfg.DataDir, "backups"), 7)
 	}
@@ -112,6 +115,7 @@ func main() {
 		AlertH:    handler.NewAlertHandler(alertSvc),
 		OSUpdateH: handler.NewOSUpdateHandler(osUpdateSvc),
 		LogsH:     handler.NewLogsHandler(logsSvc),
+		ProbeH:    handler.NewProbeHandler(probeSvc),
 		SettingsH: handler.NewSettingsHandler(settingsRepo, agentRepo, alertSvc, sqlDB, state, cfg, notifCipher, chanDispatcher),
 		WSAgentH:  handler.NewWSAgentHandler(ingestSvc, osUpdateSvc, logsSvc, state, cfg, logger),
 		WebFS:     webFS,
@@ -121,7 +125,7 @@ func main() {
 	defer stop()
 
 	var bgWG sync.WaitGroup
-	bgWG.Add(2)
+	bgWG.Add(3)
 	go func() {
 		defer bgWG.Done()
 		bus.Run(ctx)
@@ -129,6 +133,10 @@ func main() {
 	go func() {
 		defer bgWG.Done()
 		retentionSvc.Run(ctx)
+	}()
+	go func() {
+		defer bgWG.Done()
+		probeSvc.Run(ctx)
 	}()
 
 	addr := fmt.Sprintf("%s:%d", cfg.Bind, cfg.Port)
