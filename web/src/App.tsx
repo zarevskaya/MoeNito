@@ -557,7 +557,7 @@ export function App() {
         ) : nav === 'alerts' ? (
           <AlertsPage agents={agents} onRefresh={loadFiring} />
         ) : nav === 'probes' ? (
-          <ProbesPage />
+          <ProbesPage onOpenAlerts={() => setNav('alerts')} />
         ) : (
           <SettingsPage
             uiPrefs={uiPrefs}

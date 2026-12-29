@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Bell,
   Check,
   CheckCircle2,
   ExternalLink,
@@ -28,7 +29,7 @@ interface ProbeDraft {
   enabled: boolean;
 }
 
-export function ProbesPage() {
+export function ProbesPage({ onOpenAlerts }: { onOpenAlerts?: () => void }) {
   const [probes, setProbes] = useState<HTTPProbe[]>([]);
   const [loading, setLoading] = useState(false);
   const [checkingId, setCheckingId] = useState<string | null>(null);
@@ -209,10 +210,27 @@ export function ProbesPage() {
             Surveillez la disponibilité, le temps de réponse et l’expiration des certificats TLS de vos services web.
           </p>
         </div>
-        <Button size="sm" variant="default" disabled={loading} onClick={() => void load()}>
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Actualiser
-        </Button>
+        <div className="flex items-center gap-2">
+          {onOpenAlerts && (
+            <Button size="sm" variant="default" onClick={onOpenAlerts}>
+              <Bell className="h-3.5 w-3.5" />
+              Règles d’alerte
+            </Button>
+          )}
+          <Button size="sm" variant="default" disabled={loading} onClick={() => void load()}>
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Actualiser
+          </Button>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-violet-500/20 bg-violet-500/5 px-4 py-2.5 text-xs text-zinc-600 dark:text-zinc-300 flex flex-wrap items-center justify-between gap-2">
+        <span className="flex items-center gap-2">
+          <Bell className="h-3.5 w-3.5 text-violet-500 shrink-0" />
+          <span>
+            <strong>Notifications automatiques :</strong> chaque sonde active alerte en cas de coupure (HTTP), retour en ligne ou certificat SSL expirant. Pour ajuster le délai avant alerte ou surveiller la latence, créez une règle ciblant une sonde dans <strong>Alertes</strong>.
+          </span>
+        </span>
       </div>
 
       {error && (

@@ -43,8 +43,8 @@ import { Badge, Button, Card, Input, Select } from '../components/ui/Primitives'
 type SettingsTab = 'general' | 'notifications' | 'account' | 'system';
 
 const EVENT_OPTIONS = [
-  { key: 'alert.triggered', label: 'Alerte déclenchée', desc: 'CPU, RAM, Disque ou Load au-dessus du seuil' },
-  { key: 'alert.resolved', label: 'Alerte résolue', desc: 'Retour à la normale après une alerte' },
+  { key: 'alert.triggered', label: 'Alerte déclenchée', desc: 'Seuils serveurs (CPU, RAM, Disque, Docker…) et sondes HTTP/SSL (coupure, latence, certificat)' },
+  { key: 'alert.resolved', label: 'Alerte résolue', desc: 'Retour à la normale d’une alerte serveur ou d’une sonde HTTP' },
   { key: 'agent.offline', label: 'Serveur hors ligne', desc: 'Perte de connexion avec un agent' },
   { key: 'agent.online', label: 'Serveur de retour en ligne', desc: 'Reconnexion d’un agent' },
 ];
