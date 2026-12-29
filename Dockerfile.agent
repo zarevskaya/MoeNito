@@ -1,12 +1,14 @@
-# Stage 1: Build static Go Agent (CGO_ENABLED=0)
-FROM golang:1.24-alpine AS builder
+# Stage 1: Build static Go Agent (cross-compilation native, sans émulation QEMU)
+FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS builder
 ARG VERSION=1.0.5
+ARG TARGETOS=linux
+ARG TARGETARCH
 WORKDIR /src
 COPY go.work ./
 COPY shared/ ./shared/
 COPY hub/go.mod hub/go.sum* ./hub/
 COPY agent/ ./agent/
-RUN cd agent && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/moenito-agent ./cmd/agent
+RUN cd agent && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/moenito-agent ./cmd/agent
 
 # Stage 2: Distroless ultra-minimal (avec certificats CA pour WSS)
 # Tourne en UID 0 dans le conteneur (avec cap_drop: ALL et read_only: true dans compose)
