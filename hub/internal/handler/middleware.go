@@ -248,3 +248,9 @@ func (l *loginLimiter) reset(ip string) {
 	delete(l.attempts, ip)
 	l.mu.Unlock()
 }
+
+func (l *loginLimiter) resetAll() {
+	l.mu.Lock()
+	clear(l.attempts)
+	l.mu.Unlock()
+}

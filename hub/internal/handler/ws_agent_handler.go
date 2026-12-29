@@ -38,6 +38,13 @@ func NewWSAgentHandler(ingest *service.IngestService, osUpd *service.OSUpdateSer
 	return &WSAgentHandler{ingest: ingest, osUpd: osUpd, logs: logs, state: state, cfg: cfg, log: log, limiter: newLoginLimiter()}
 }
 
+// ResetRateLimiter efface les blocages par IP (utile après la restauration d'une sauvegarde d'agents).
+func (h *WSAgentHandler) ResetRateLimiter() {
+	if h != nil && h.limiter != nil {
+		h.limiter.resetAll()
+	}
+}
+
 var wsUpgrader = websocket.Upgrader{
 	ReadBufferSize:  8192,
 	WriteBufferSize: 8192,

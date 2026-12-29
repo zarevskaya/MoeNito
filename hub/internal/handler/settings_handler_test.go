@@ -249,6 +249,60 @@ func TestExportAndImportConfig(t *testing.T) {
 	}
 }
 
+func TestImportConfigResetsWSAgentRateLimiter(t *testing.T) {
+	h1, _, agentRepo1, _, _, _ := newTestSettingsHandler(t)
+	ctx := context.Background()
+
+	if err := agentRepo1.Create(ctx, domain.Agent{
+		ID:          "agent-rl-01",
+		Name:        "Serveur RL",
+		TokenHash:   service.HashToken("mnt_rl_token_1234567890"),
+		TokenPrefix: "mnt_rl_token…",
+		Status:      "online",
+		CreatedAt:   1700000000,
+		UpdatedAt:   1700000000,
+	}); err != nil {
+		t.Fatalf("Create agent: %v", err)
+	}
+
+	backupPwd := "MotDePasseSuperSolide!2026"
+	expBody, _ := json.Marshal(map[string]string{"password": backupPwd})
+	expReq := httptest.NewRequest(http.MethodPost, "/api/v1/settings/export", bytes.NewReader(expBody))
+	expRec := httptest.NewRecorder()
+	h1.ExportConfig(expRec, expReq)
+	if expRec.Code != http.StatusOK {
+		t.Fatalf("export status %d: %s", expRec.Code, expRec.Body.String())
+	}
+	var env encryptedBackupEnvelope
+	if err := json.Unmarshal(expRec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("unmarshal env: %v", err)
+	}
+
+	h2, _, _, _, _, _ := newTestSettingsHandler(t)
+	wsH := NewWSAgentHandler(nil, nil, nil, hubstate.NewRegistry(), &config.Config{}, nil)
+	h2.SetOnAgentsImported(wsH.ResetRateLimiter)
+
+	// Simulate an existing agent hitting the fresh Hub 10 times before restore -> IP banned
+	for i := 0; i < 10; i++ {
+		wsH.limiter.fail("10.0.0.42")
+	}
+	if wsH.limiter.allow("10.0.0.42") {
+		t.Fatalf("expected IP to be rate-limited before import")
+	}
+
+	impBody, _ := json.Marshal(map[string]any{"password": backupPwd, "backup": &env})
+	impReq := httptest.NewRequest(http.MethodPost, "/api/v1/settings/import", bytes.NewReader(impBody))
+	impRec := httptest.NewRecorder()
+	h2.ImportConfig(impRec, impReq)
+	if impRec.Code != http.StatusOK {
+		t.Fatalf("import status %d: %s", impRec.Code, impRec.Body.String())
+	}
+
+	if !wsH.limiter.allow("10.0.0.42") {
+		t.Fatalf("expected WS agent rate limiter to be reset after importing agents")
+	}
+}
+
 func TestSettingsGetAndExportFilterTOTPLastStep(t *testing.T) {
 	h, settingsRepo, _, _, _, _ := newTestSettingsHandler(t)
 	ctx := context.Background()

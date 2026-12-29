@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -32,6 +32,8 @@ export function ProbesPage() {
   const [probes, setProbes] = useState<HTTPProbe[]>([]);
   const [loading, setLoading] = useState(false);
   const [checkingId, setCheckingId] = useState<string | null>(null);
+  const [testFeedback, setTestFeedback] = useState<{ id: string; ok: boolean; text: string } | null>(null);
+  const testFeedbackTimer = useRef<number | null>(null);
   const [error, setError] = useState('');
 
   // Formulaire de création
@@ -62,7 +64,12 @@ export function ProbesPage() {
   useEffect(() => {
     void load();
     const id = setInterval(() => void load(), 15000);
-    return () => clearInterval(id);
+    return () => {
+      clearInterval(id);
+      if (testFeedbackTimer.current !== null) {
+        window.clearTimeout(testFeedbackTimer.current);
+      }
+    };
   }, [load]);
 
   const create = async (e: React.FormEvent) => {
@@ -154,9 +161,30 @@ export function ProbesPage() {
   const checkNow = async (id: string) => {
     setCheckingId(id);
     setError('');
+    if (testFeedbackTimer.current !== null) {
+      window.clearTimeout(testFeedbackTimer.current);
+      testFeedbackTimer.current = null;
+    }
     try {
-      await api.checkProbeNow(id);
+      const updated = await api.checkProbeNow(id);
       await load();
+      const now = Math.floor(Date.now() / 1000);
+      const ok = updated.last_status === 'up';
+      let text: string;
+      if (ok) {
+        const parts = [`HTTP ${updated.last_code}`, `${updated.last_latency_ms} ms`];
+        if (updated.tls_expiry_at) {
+          const days = Math.floor((updated.tls_expiry_at - now) / 86400);
+          parts.push(days >= 0 ? `SSL ${days}j` : 'SSL expiré');
+        }
+        text = `Test réussi · ${parts.join(' · ')}`;
+      } else {
+        text = `Échec du test · ${updated.last_error || (updated.last_code > 0 ? `HTTP ${updated.last_code}` : 'Hors ligne')}`;
+      }
+      setTestFeedback({ id, ok, text });
+      testFeedbackTimer.current = window.setTimeout(() => {
+        setTestFeedback((cur) => (cur?.id === id ? null : cur));
+      }, 6000);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Échec du test');
     } finally {
@@ -363,6 +391,19 @@ export function ProbesPage() {
 
                   {p.last_error && <p className="text-xs text-red-500 truncate">{p.last_error}</p>}
 
+                  {testFeedback?.id === p.id && (
+                    <div
+                      className={`inline-flex items-center gap-1.5 text-xs font-medium px-2 py-0.5 rounded-md ${
+                        testFeedback.ok
+                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                          : 'bg-red-500/10 text-red-600 dark:text-red-400'
+                      }`}
+                    >
+                      {testFeedback.ok ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <XCircle className="h-3.5 w-3.5 shrink-0" />}
+                      <span>{testFeedback.text}</span>
+                    </div>
+                  )}
+
                   {/* Mini sparkbar façon Uptime Kuma */}
                   <div className="flex items-center gap-2">
                     <div className="flex items-center gap-0.5 h-4">
@@ -392,8 +433,12 @@ export function ProbesPage() {
                     title="Tester maintenant"
                     onClick={() => void checkNow(p.id)}
                   >
-                    <Play className={`h-3.5 w-3.5 ${checkingId === p.id ? 'animate-pulse' : ''}`} />
-                    Tester
+                    {checkingId === p.id ? (
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Play className="h-3.5 w-3.5" />
+                    )}
+                    {checkingId === p.id ? 'Test…' : 'Tester'}
                   </Button>
                   <Button size="sm" variant={p.enabled ? 'default' : 'ghost'} onClick={() => void toggleProbe(p)}>
                     {p.enabled ? 'Active' : 'En pause'}

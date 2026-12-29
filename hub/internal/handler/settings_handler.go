@@ -43,19 +43,24 @@ var allowedSettingKeys = map[string]bool{
 }
 
 type SettingsHandler struct {
-	repo       *repository.SettingsRepo
-	agents     *repository.AgentRepo
-	alerts     *service.AlertService
-	db         *sql.DB
-	state      *hubstate.Registry
-	cfg        *config.Config
-	cipher     *notifiers.SecretCipher
-	dispatcher *notifiers.ChannelDispatcher
-	backupMu   sync.Mutex
+	repo             *repository.SettingsRepo
+	agents           *repository.AgentRepo
+	alerts           *service.AlertService
+	db               *sql.DB
+	state            *hubstate.Registry
+	cfg              *config.Config
+	cipher           *notifiers.SecretCipher
+	dispatcher       *notifiers.ChannelDispatcher
+	onAgentsImported func()
+	backupMu         sync.Mutex
 }
 
 func NewSettingsHandler(repo *repository.SettingsRepo, agents *repository.AgentRepo, alerts *service.AlertService, db *sql.DB, state *hubstate.Registry, cfg *config.Config, cipher *notifiers.SecretCipher, dispatcher *notifiers.ChannelDispatcher) *SettingsHandler {
 	return &SettingsHandler{repo: repo, agents: agents, alerts: alerts, db: db, state: state, cfg: cfg, cipher: cipher, dispatcher: dispatcher}
+}
+
+func (h *SettingsHandler) SetOnAgentsImported(fn func()) {
+	h.onAgentsImported = fn
 }
 
 type exportedAgent struct {
@@ -347,6 +352,9 @@ func (h *SettingsHandler) ImportConfig(w http.ResponseWriter, r *http.Request) {
 			}
 			agentsImported++
 		}
+	}
+	if agentsImported > 0 && h.onAgentsImported != nil {
+		h.onAgentsImported()
 	}
 
 	rulesImported := 0

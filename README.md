@@ -3,7 +3,7 @@
 <h1 align="center">MoeNito</h1>
 
 <p align="center">
-  <a href="https://github.com/zarevskaya/MoeNito/releases"><img src="https://img.shields.io/badge/version-1.0.1-blue" alt="Version 1.0.1"></a>
+  <a href="https://github.com/zarevskaya/MoeNito/releases"><img src="https://img.shields.io/badge/version-1.0.2-blue" alt="Version 1.0.2"></a>
   <img src="https://img.shields.io/badge/Docker-Compose-2496ED" alt="Docker Compose">
   <img src="https://img.shields.io/badge/Go-1.24-00ADD8" alt="Go 1.24">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-lightgrey" alt="Licence MIT"></a>

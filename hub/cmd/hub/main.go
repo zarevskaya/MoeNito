@@ -123,6 +123,10 @@ func main() {
 		logger.Warn("embedded web assets unavailable", "error", err)
 	}
 
+	settingsH := handler.NewSettingsHandler(settingsRepo, agentRepo, alertSvc, sqlDB, state, cfg, notifCipher, chanDispatcher)
+	wsAgentH := handler.NewWSAgentHandler(ingestSvc, osUpdateSvc, logsSvc, state, cfg, logger)
+	settingsH.SetOnAgentsImported(wsAgentH.ResetRateLimiter)
+
 	router := handler.NewRouter(handler.RouterDeps{
 		Cfg:       cfg,
 		AuthSvc:   authSvc,
@@ -132,8 +136,8 @@ func main() {
 		OSUpdateH: handler.NewOSUpdateHandler(osUpdateSvc),
 		LogsH:     handler.NewLogsHandler(logsSvc),
 		ProbeH:    handler.NewProbeHandler(probeSvc),
-		SettingsH: handler.NewSettingsHandler(settingsRepo, agentRepo, alertSvc, sqlDB, state, cfg, notifCipher, chanDispatcher),
-		WSAgentH:  handler.NewWSAgentHandler(ingestSvc, osUpdateSvc, logsSvc, state, cfg, logger),
+		SettingsH: settingsH,
+		WSAgentH:  wsAgentH,
 		WebFS:     webFS,
 	})
 
