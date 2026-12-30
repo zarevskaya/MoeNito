@@ -28,6 +28,7 @@ import (
 var allowedSettingKeys = map[string]bool{
 	"instance_name":      true,
 	"ui_theme":           true,
+	"ui_bg":              true,
 	"ui_accent":          true,
 	"ui_density":         true,
 	"ui_net_unit":        true,

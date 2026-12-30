@@ -195,12 +195,25 @@ export interface InsightsInfo {
 }
 
 export type UIThemeMode = 'dark' | 'light' | 'system';
-export type UIAccentColor = 'violet' | 'blue' | 'emerald' | 'amber' | 'rose' | 'mono';
+export type UIThemePreset =
+  | 'graphite'
+  | 'noir'
+  | 'nuit'
+  | 'moka'
+  | 'catppuccin'
+  | 'gruvbox'
+  | 'nord'
+  | 'tokyo'
+  | 'dracula'
+  | 'rose-pine'
+  | 'forest';
+export type UIAccentColor = 'auto' | 'violet' | 'blue' | 'emerald' | 'amber' | 'coral' | 'rose' | 'mono';
 export type UIDensity = 'comfort' | 'compact';
 
 export interface UIPreferences {
   instance_name: string;
   ui_theme: UIThemeMode;
+  ui_bg: UIThemePreset;
   ui_accent: UIAccentColor;
   ui_density: UIDensity;
   ui_net_unit: 'bytes' | 'bits';

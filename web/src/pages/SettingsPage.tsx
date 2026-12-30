@@ -37,6 +37,7 @@ import {
   type UIDensity,
   type UIPreferences,
   type UIThemeMode,
+  type UIThemePreset,
 } from '../lib/api';
 import { Badge, Button, Card, Input, Select } from '../components/ui/Primitives';
 
@@ -103,12 +104,33 @@ function ToggleSwitch({
   );
 }
 
-const ACCENT_PALETTES: { key: UIAccentColor; label: string; swatch: string }[] = [
+const THEME_PRESETS: {
+  key: UIThemePreset;
+  label: string;
+  desc: string;
+  dark: { bg: string; card: string; border: string; accent: string };
+  light: { bg: string; card: string; border: string; accent: string };
+}[] = [
+  { key: 'graphite', label: 'Graphite', desc: 'Ardoise d’origine', dark: { bg: '#09090b', card: '#18181b', border: '#27272a', accent: '#8b5cf6' }, light: { bg: '#fafafa', card: '#ffffff', border: '#e4e4e7', accent: '#7c3aed' } },
+  { key: 'noir', label: 'OLED Noir pur', desc: 'Contraste maximal', dark: { bg: '#000000', card: '#0a0a0c', border: '#1f1f26', accent: '#8b5cf6' }, light: { bg: '#ffffff', card: '#fafafa', border: '#d4d4d8', accent: '#7c3aed' } },
+  { key: 'nuit', label: 'Nuit polaire', desc: 'Bleu nocturne', dark: { bg: '#070b14', card: '#0d1526', border: '#1e2d4a', accent: '#38bdf8' }, light: { bg: '#edf2f9', card: '#ffffff', border: '#c5d5eb', accent: '#0284c7' } },
+  { key: 'moka', label: 'Moka Café', desc: 'Brun chaud & crème', dark: { bg: '#140f0c', card: '#1f1713', border: '#3b2c24', accent: '#d4915e' }, light: { bg: '#f6f0e9', card: '#fffbf6', border: '#dcccbd', accent: '#a46234' } },
+  { key: 'catppuccin', label: 'Catppuccin', desc: 'Mocha / Latte', dark: { bg: '#181825', card: '#1e1e2e', border: '#383a50', accent: '#cba6f7' }, light: { bg: '#eff1f5', card: '#ffffff', border: '#ccd0da', accent: '#8839ef' } },
+  { key: 'gruvbox', label: 'Gruvbox', desc: 'Terreux & ambré', dark: { bg: '#1d2021', card: '#282828', border: '#46413d', accent: '#fabd2f' }, light: { bg: '#fbf1c7', card: '#fdf6d7', border: '#d9c89e', accent: '#b57614' } },
+  { key: 'nord', label: 'Nord', desc: 'Arctique & glacier', dark: { bg: '#242933', card: '#2e3440', border: '#465064', accent: '#88c0d0' }, light: { bg: '#eceff4', card: '#f8fafc', border: '#c9d2e0', accent: '#5e81ac' } },
+  { key: 'tokyo', label: 'Tokyo Night', desc: 'Néon / Jour', dark: { bg: '#16161e', card: '#1a1b26', border: '#333954', accent: '#7aa2f7' }, light: { bg: '#e1e2e7', card: '#f4f5f9', border: '#c0c4d4', accent: '#2e7de9' } },
+  { key: 'dracula', label: 'Dracula', desc: 'Violet & magenta', dark: { bg: '#21222c', card: '#282a36', border: '#44475a', accent: '#bd93f9' }, light: { bg: '#f6f5fa', card: '#ffffff', border: '#d5d0e6', accent: '#7c3aed' } },
+  { key: 'rose-pine', label: 'Rosé Pine', desc: 'Velours & aube', dark: { bg: '#15131f', card: '#1f1d2e', border: '#3b3754', accent: '#ebbcba' }, light: { bg: '#faf4ed', card: '#fffaf3', border: '#e0d3c6', accent: '#c96f6b' } },
+  { key: 'forest', label: 'Everforest', desc: 'Vert forêt doux', dark: { bg: '#1a2023', card: '#232a2e', border: '#3f4b50', accent: '#a7c080' }, light: { bg: '#fdf6e3', card: '#fffbf0', border: '#ded5bc', accent: '#6e9438' } },
+];
+
+const ACCENT_PALETTES: { key: Exclude<UIAccentColor, 'auto'>; label: string; swatch: string }[] = [
   { key: 'violet', label: 'Violet', swatch: '#7c3aed' },
   { key: 'blue', label: 'Bleu', swatch: '#2563eb' },
   { key: 'emerald', label: 'Émeraude', swatch: '#059669' },
   { key: 'amber', label: 'Ambre', swatch: '#d97706' },
-  { key: 'rose', label: 'Corail', swatch: '#e11d48' },
+  { key: 'coral', label: 'Corail chaud', swatch: '#f97316' },
+  { key: 'rose', label: 'Rose', swatch: '#e11d48' },
   { key: 'mono', label: 'Monochrome', swatch: '#52525b' },
 ];
 
@@ -139,17 +161,21 @@ export function SettingsPage({
     setInstanceNameDraft(uiPrefs.instance_name);
   }, [uiPrefs.instance_name]);
 
-  const updateUIPref = async <K extends keyof UIPreferences>(key: K, value: UIPreferences[K]) => {
-    const next: UIPreferences = { ...uiPrefs, [key]: value };
+  const updateUIPrefs = async (patch: Partial<UIPreferences>) => {
+    const next: UIPreferences = { ...uiPrefs, ...patch };
     onUIPrefsChange(next);
     setUISavedMsg('');
     try {
-      await api.updateSettings({ [key]: value });
+      await api.updateSettings(patch);
       setUISavedMsg('Enregistré');
       setTimeout(() => setUISavedMsg(''), 1800);
     } catch {
       // keep local preference even if offline
     }
+  };
+
+  const updateUIPref = async <K extends keyof UIPreferences>(key: K, value: UIPreferences[K]) => {
+    await updateUIPrefs({ [key]: value });
   };
 
   // Compte & 2FA
@@ -493,34 +519,127 @@ export function SettingsPage({
                 </div>
               </div>
 
+              {/* Thème visuel (11 thèmes Sombre & Clair) */}
+              <div className="md:col-span-2 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-zinc-500">Thème visuel</label>
+                  <span className="text-[11px] text-zinc-500">
+                    11 thèmes complets adaptés aux modes Sombre et Clair
+                  </span>
+                </div>
+                {(() => {
+                  const isDarkMode = document.documentElement.classList.contains('dark');
+                  const modeKey = isDarkMode ? 'dark' : 'light';
+                  const curBg = uiPrefs.ui_bg || 'graphite';
+                  return (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                      {THEME_PRESETS.map((t) => {
+                        const active = curBg === t.key;
+                        const pal = t[modeKey];
+                        return (
+                          <button
+                            key={t.key}
+                            type="button"
+                            onClick={() => void updateUIPrefs({ ui_bg: t.key, ui_accent: 'auto' })}
+                            className={`flex flex-col gap-1.5 rounded-xl border p-2.5 text-left transition ${
+                              active
+                                ? 'border-violet-500 bg-violet-500/10 text-zinc-900 dark:text-zinc-100'
+                                : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:border-zinc-300 dark:hover:border-zinc-700'
+                            }`}
+                          >
+                            <div
+                              className="flex h-8 w-full items-end gap-1.5 rounded-lg border p-1.5"
+                              style={{ backgroundColor: pal.bg, borderColor: pal.border }}
+                            >
+                              <div
+                                className="flex h-4 flex-1 items-center rounded-sm border px-1"
+                                style={{ backgroundColor: pal.card, borderColor: pal.border }}
+                              >
+                                <span
+                                  className="h-1 w-1/2 rounded-full opacity-75"
+                                  style={{ backgroundColor: pal.accent }}
+                                />
+                              </div>
+                              <span
+                                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: pal.accent }}
+                              />
+                            </div>
+                            <div className="flex items-center justify-between gap-1">
+                              <div className="min-w-0">
+                                <div className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">{t.label}</div>
+                                <div className="truncate text-[10px] text-zinc-500">{t.desc}</div>
+                              </div>
+                              {active && <Check className="h-3.5 w-3.5 shrink-0 text-violet-500" />}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
+
               {/* Couleur d'accent */}
               <div className="md:col-span-2 space-y-2">
                 <label className="block text-xs font-medium text-zinc-500">Couleur d’accent</label>
-                <div className="flex flex-wrap gap-2">
-                  {ACCENT_PALETTES.map((p) => {
-                    const active = uiPrefs.ui_accent === p.key;
-                    return (
-                      <button
-                        key={p.key}
-                        type="button"
-                        onClick={() => void updateUIPref('ui_accent', p.key)}
-                        className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                          active
-                            ? 'border-violet-500 bg-violet-500/10 text-zinc-900 dark:text-zinc-100'
-                            : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:border-zinc-300 dark:hover:border-zinc-700'
-                        }`}
-                      >
-                        <span
-                          className="h-3.5 w-3.5 rounded-full flex items-center justify-center shrink-0"
-                          style={{ backgroundColor: p.swatch }}
+                {(() => {
+                  const isDarkMode = document.documentElement.classList.contains('dark');
+                  const curTheme = THEME_PRESETS.find((t) => t.key === (uiPrefs.ui_bg || 'graphite')) ?? THEME_PRESETS[0];
+                  const autoSwatch = curTheme[isDarkMode ? 'dark' : 'light'].accent;
+                  const isAuto = !uiPrefs.ui_accent || uiPrefs.ui_accent === 'auto';
+                  return (
+                    <>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void updateUIPref('ui_accent', 'auto')}
+                          className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                            isAuto
+                              ? 'border-violet-500 bg-violet-500/10 text-zinc-900 dark:text-zinc-100'
+                              : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:border-zinc-300 dark:hover:border-zinc-700'
+                          }`}
                         >
-                          {active && <Check className="h-2.5 w-2.5 text-white" />}
-                        </span>
-                        {p.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                          <span
+                            className="h-3.5 w-3.5 rounded-full flex items-center justify-center shrink-0"
+                            style={{ backgroundColor: autoSwatch }}
+                          >
+                            {isAuto && <Check className="h-2.5 w-2.5 text-white" />}
+                          </span>
+                          Du thème (auto)
+                        </button>
+                        {ACCENT_PALETTES.map((p) => {
+                          const active = uiPrefs.ui_accent === p.key;
+                          return (
+                            <button
+                              key={p.key}
+                              type="button"
+                              onClick={() => void updateUIPref('ui_accent', p.key)}
+                              className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                                active
+                                  ? 'border-violet-500 bg-violet-500/10 text-zinc-900 dark:text-zinc-100'
+                                  : 'border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:border-zinc-300 dark:hover:border-zinc-700'
+                              }`}
+                            >
+                              <span
+                                className="h-3.5 w-3.5 rounded-full flex items-center justify-center shrink-0"
+                                style={{ backgroundColor: p.swatch }}
+                              >
+                                {active && <Check className="h-2.5 w-2.5 text-white" />}
+                              </span>
+                              {p.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[11px] text-zinc-500">
+                        {isAuto
+                          ? `Utilise automatiquement la couleur signature du thème ${curTheme.label}.`
+                          : `Surcharge personnalisée active — la palette du thème ${curTheme.label} reste préservée.`}
+                      </p>
+                    </>
+                  );
+                })()}
               </div>
 
               {/* Nom de l'instance */}

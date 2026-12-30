@@ -26,7 +26,7 @@ function useChartTheme() {
     const observer = new MutationObserver(sync);
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['class', 'data-accent'],
+      attributeFilter: ['class', 'data-accent', 'data-bg'],
     });
     return () => observer.disconnect();
   }, []);

@@ -9,6 +9,7 @@ import {
   type UIDensity,
   type UIPreferences,
   type UIThemeMode,
+  type UIThemePreset,
 } from './lib/api';
 import { setFormatPrefs } from './lib/format';
 import { useLiveStream, type LiveMetricsEvent, type OSJobLogEvent, type OSJobResultEvent } from './lib/sse';
@@ -57,7 +58,8 @@ export function App() {
         return {
           instance_name: 'MoeNito',
           ui_theme: 'dark',
-          ui_accent: 'violet',
+          ui_bg: 'graphite',
+          ui_accent: 'auto',
           ui_density: 'comfort',
           ui_net_unit: 'bytes',
           ui_temp_unit: 'c',
@@ -71,7 +73,8 @@ export function App() {
     return {
       instance_name: 'MoeNito',
       ui_theme: oldTheme === 'light' ? 'light' : 'dark',
-      ui_accent: 'violet',
+      ui_bg: 'graphite',
+      ui_accent: 'auto',
       ui_density: 'comfort',
       ui_net_unit: 'bytes',
       ui_temp_unit: 'c',
@@ -95,12 +98,14 @@ export function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
     document.documentElement.setAttribute('data-mode', dark ? 'dark' : 'light');
-    document.documentElement.dataset.accent = uiPrefs.ui_accent;
+    document.documentElement.dataset.bg = uiPrefs.ui_bg || 'graphite';
+    document.documentElement.dataset.accent = uiPrefs.ui_accent || 'auto';
     document.documentElement.dataset.density = uiPrefs.ui_density;
     document.title = uiPrefs.instance_name.trim() || 'MoeNito';
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) {
-      themeMeta.setAttribute('content', dark ? '#09090b' : '#fafafa');
+      const bg = getComputedStyle(document.documentElement).getPropertyValue('--mo-bg').trim();
+      themeMeta.setAttribute('content', bg || (dark ? '#09090b' : '#fafafa'));
     }
     setFormatPrefs({ netUnit: uiPrefs.ui_net_unit, tempUnit: uiPrefs.ui_temp_unit });
     localStorage.setItem('moenito.ui', JSON.stringify(uiPrefs));
@@ -190,13 +195,13 @@ export function App() {
         insights_processes: asBool('insights_processes'),
         insights_services: asBool('insights_services'),
       });
+      const validBgs: UIThemePreset[] = ['graphite', 'noir', 'nuit', 'moka', 'catppuccin', 'gruvbox', 'nord', 'tokyo', 'dracula', 'rose-pine', 'forest'];
+      const validAccents: UIAccentColor[] = ['auto', 'violet', 'blue', 'emerald', 'amber', 'coral', 'rose', 'mono'];
       setUIPrefs((prev) => ({
         instance_name: typeof s.instance_name === 'string' && s.instance_name.trim() ? s.instance_name : prev.instance_name,
         ui_theme: s.ui_theme === 'dark' || s.ui_theme === 'light' || s.ui_theme === 'system' ? (s.ui_theme as UIThemeMode) : prev.ui_theme,
-        ui_accent:
-          s.ui_accent === 'violet' || s.ui_accent === 'blue' || s.ui_accent === 'emerald' || s.ui_accent === 'amber' || s.ui_accent === 'rose' || s.ui_accent === 'mono'
-            ? (s.ui_accent as UIAccentColor)
-            : prev.ui_accent,
+        ui_bg: validBgs.includes(s.ui_bg as UIThemePreset) ? (s.ui_bg as UIThemePreset) : prev.ui_bg,
+        ui_accent: validAccents.includes(s.ui_accent as UIAccentColor) ? (s.ui_accent as UIAccentColor) : prev.ui_accent,
         ui_density: s.ui_density === 'comfort' || s.ui_density === 'compact' ? (s.ui_density as UIDensity) : prev.ui_density,
         ui_net_unit: s.ui_net_unit === 'bytes' || s.ui_net_unit === 'bits' ? s.ui_net_unit : prev.ui_net_unit,
         ui_temp_unit: s.ui_temp_unit === 'c' || s.ui_temp_unit === 'f' ? s.ui_temp_unit : prev.ui_temp_unit,
