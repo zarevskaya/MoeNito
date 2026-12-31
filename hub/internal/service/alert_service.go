@@ -54,6 +54,7 @@ func validateRuleParams(metric, operator string, forSec int) (string, int, error
 	switch metric {
 	case "cpu_pct", "mem_pct", "disk_used_pct", "load_1", "offline",
 		"temp_max", "docker_unhealthy", "os_security_updates", "os_reboot_required", "fail2ban_down",
+		"smart_failed", "service_down",
 		"probe_down", "probe_latency_ms", "probe_tls_expiry":
 	default:
 		return "", 0, errors.New("métrique d'alerte non supportée")
@@ -229,6 +230,7 @@ func (s *AlertService) ImportRule(ctx context.Context, ru domain.AlertRule) (boo
 	switch ru.Metric {
 	case "cpu_pct", "mem_pct", "disk_used_pct", "load_1", "offline",
 		"temp_max", "docker_unhealthy", "os_security_updates", "os_reboot_required", "fail2ban_down",
+		"smart_failed", "service_down",
 		"probe_down", "probe_latency_ms", "probe_tls_expiry":
 	default:
 		return false, errors.New("métrique d'alerte non supportée")
@@ -426,7 +428,7 @@ func (s *AlertService) EvaluateMetrics(ctx context.Context, ag domain.Agent, sys
 		switch ru.Metric {
 		case "os_reboot_required", "fail2ban_down":
 			breached = val >= 1
-		case "docker_unhealthy", "os_security_updates":
+		case "docker_unhealthy", "os_security_updates", "smart_failed", "service_down":
 			breached = val > ru.Threshold
 		default:
 			breached = compare(val, ru.Operator, ru.Threshold)
@@ -512,7 +514,7 @@ func (s *AlertService) handleCondition(ctx context.Context, ru domain.AlertRule,
 	sev := "warning"
 	if ru.Severity == "warning" || ru.Severity == "critical" {
 		sev = ru.Severity
-	} else if ru.Metric == "offline" || ru.Metric == "fail2ban_down" || (ru.Metric == "temp_max" && val >= 85) || val >= 95 {
+	} else if ru.Metric == "offline" || ru.Metric == "fail2ban_down" || ru.Metric == "smart_failed" || (ru.Metric == "temp_max" && val >= 85) || val >= 95 {
 		sev = "critical"
 	}
 	msg := formatAlertMessage(ag.Name, ru, val)
@@ -736,6 +738,34 @@ func extractMetricWithExclusions(metric string, sys model.SystemMetrics, contain
 			}
 		}
 		return bad, true
+	case "service_down":
+		raw, ok := exts["insights"]
+		if !ok || len(raw) == 0 {
+			return 0, false
+		}
+		var ins struct {
+			Services []struct {
+				Name   string `json:"name"`
+				Active bool   `json:"active"`
+			} `json:"services"`
+		}
+		if err := json.Unmarshal(raw, &ins); err != nil || len(ins.Services) == 0 {
+			return 0, false
+		}
+		exclSet := make(map[string]struct{}, len(excl.Services))
+		for _, s := range excl.Services {
+			exclSet[strings.ToLower(strings.TrimSpace(s))] = struct{}{}
+		}
+		var down float64
+		for _, svc := range ins.Services {
+			if _, skip := exclSet[strings.ToLower(strings.TrimSpace(svc.Name))]; skip {
+				continue
+			}
+			if !svc.Active {
+				down++
+			}
+		}
+		return down, true
 	default:
 		return extractMetric(metric, sys, containers, exts)
 	}
@@ -815,6 +845,48 @@ func extractMetric(metric string, sys model.SystemMetrics, containers []model.Co
 			return 1, true
 		}
 		return 0, true
+	case "smart_failed":
+		raw, ok := exts["insights"]
+		if !ok || len(raw) == 0 {
+			return 0, false
+		}
+		var ins struct {
+			Smart []struct {
+				Device      string `json:"device"`
+				Health      string `json:"health"`
+				Reallocated int    `json:"reallocated"`
+			} `json:"smart"`
+		}
+		if err := json.Unmarshal(raw, &ins); err != nil || len(ins.Smart) == 0 {
+			return 0, false
+		}
+		var bad float64
+		for _, d := range ins.Smart {
+			if strings.EqualFold(d.Health, "FAILED") || d.Reallocated > 0 {
+				bad++
+			}
+		}
+		return bad, true
+	case "service_down":
+		raw, ok := exts["insights"]
+		if !ok || len(raw) == 0 {
+			return 0, false
+		}
+		var ins struct {
+			Services []struct {
+				Active bool `json:"active"`
+			} `json:"services"`
+		}
+		if err := json.Unmarshal(raw, &ins); err != nil || len(ins.Services) == 0 {
+			return 0, false
+		}
+		var down float64
+		for _, svc := range ins.Services {
+			if !svc.Active {
+				down++
+			}
+		}
+		return down, true
 	default:
 		return 0, false
 	}
@@ -857,10 +929,14 @@ func metricLabel(m string) string {
 		return "Redémarrage système requis"
 	case "fail2ban_down":
 		return "Fail2ban inactif"
+	case "smart_failed":
+		return "Disque SMART défaillant"
+	case "service_down":
+		return "Service systemd arrêté"
 	case "probe_down":
-		return "Sonde HTTP indisponible"
+		return "Sonde indisponible"
 	case "probe_latency_ms":
-		return "Latence sonde HTTP (ms)"
+		return "Latence sonde (ms)"
 	case "probe_tls_expiry":
 		return "Expiration SSL (jours)"
 	default:
@@ -876,6 +952,10 @@ func formatAlertMessage(agentName string, ru domain.AlertRule, val float64) stri
 		return fmt.Sprintf("Le serveur %s nécessite un redémarrage système (noyau / bibliothèques).", agentName)
 	case "fail2ban_down":
 		return fmt.Sprintf("Fail2ban est inactif ou absent sur %s.", agentName)
+	case "smart_failed":
+		return fmt.Sprintf("%.0f disque(s) en erreur SMART (FAILED ou secteurs réalloués) sur %s.", val, agentName)
+	case "service_down":
+		return fmt.Sprintf("%.0f service(s) systemd arrêté(s) sur %s.", val, agentName)
 	case "docker_unhealthy":
 		return fmt.Sprintf("%.0f conteneur(s) arrêté(s) ou unhealthy sur %s.", val, agentName)
 	case "os_security_updates":

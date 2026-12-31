@@ -27,6 +27,7 @@ type Session struct {
 type AlertExclusions struct {
 	Disks      []string `json:"disks,omitempty"`
 	Containers []string `json:"containers,omitempty"`
+	Services   []string `json:"services,omitempty"`
 }
 
 type Agent struct {
@@ -117,7 +118,13 @@ type NotificationChannel struct {
 type HTTPProbe struct {
 	ID             string           `json:"id"`
 	Name           string           `json:"name"`
+	Kind           string           `json:"kind"` // http | tcp | icmp | dns
 	URL            string           `json:"url"`
+	Keyword        string           `json:"keyword,omitempty"`
+	DNSRecordType  string           `json:"dns_record_type,omitempty"`
+	HeadersEnc     string           `json:"-"`
+	HeaderKeys     []string         `json:"header_keys,omitempty"`
+	HasHeaders     bool             `json:"has_headers"`
 	IntervalSec    int              `json:"interval_sec"`
 	TimeoutSec     int              `json:"timeout_sec"`
 	ExpectedStatus int              `json:"expected_status"`

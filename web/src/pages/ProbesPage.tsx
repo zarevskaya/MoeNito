@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ExternalLink,
   Globe,
+  KeyRound,
   Lock,
   Pencil,
   Play,
@@ -15,19 +16,55 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { api, type HTTPProbe } from '../lib/api';
+import { api, type HTTPProbe, type ProbeKind } from '../lib/api';
 import { fmtAgo, fmtDateTime } from '../lib/format';
-import { Badge, Button, Card, Input } from '../components/ui/Primitives';
+import { Badge, Button, Card, Input, Select } from '../components/ui/Primitives';
 
 interface ProbeDraft {
+  kind: ProbeKind;
   name: string;
   url: string;
+  keyword: string;
+  dnsRecordType: string;
+  headersText: string;
+  replaceHeaders: boolean;
   intervalSec: string;
   timeoutSec: string;
   expectedStatus: string;
   tlsWarnDays: string;
   enabled: boolean;
 }
+
+function parseHeadersText(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const idx = trimmed.indexOf(':');
+    if (idx <= 0) {
+      throw new Error(`Format d'en-tête invalide (attendu "Nom: Valeur") : ${trimmed}`);
+    }
+    const k = trimmed.slice(0, idx).trim();
+    const v = trimmed.slice(idx + 1).trim();
+    if (!k) throw new Error('Nom d’en-tête vide');
+    out[k] = v;
+  }
+  return out;
+}
+
+const KIND_LABELS: Record<ProbeKind, string> = {
+  http: 'HTTP / SSL',
+  tcp: 'TCP (port)',
+  icmp: 'ICMP (ping)',
+  dns: 'DNS',
+};
+
+const TARGET_PLACEHOLDERS: Record<ProbeKind, string> = {
+  http: 'https://cloud.exemple.fr',
+  tcp: '192.168.1.10:5432',
+  icmp: '1.1.1.1 ou nas.lan',
+  dns: 'exemple.fr',
+};
 
 export function ProbesPage({ onOpenAlerts }: { onOpenAlerts?: () => void }) {
   const [probes, setProbes] = useState<HTTPProbe[]>([]);
@@ -38,8 +75,13 @@ export function ProbesPage({ onOpenAlerts }: { onOpenAlerts?: () => void }) {
   const [error, setError] = useState('');
 
   // Formulaire de création
+  const [kind, setKind] = useState<ProbeKind>('http');
   const [name, setName] = useState('');
   const [url, setUrl] = useState('https://');
+  const [keyword, setKeyword] = useState('');
+  const [dnsRecordType, setDnsRecordType] = useState('A');
+  const [headersText, setHeadersText] = useState('');
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [intervalSec, setIntervalSec] = useState('60');
   const [timeoutSec, setTimeoutSec] = useState('10');
   const [expectedStatus, setExpectedStatus] = useState('200');
@@ -73,20 +115,37 @@ export function ProbesPage({ onOpenAlerts }: { onOpenAlerts?: () => void }) {
     };
   }, [load]);
 
+  const handleKindChange = (nextKind: ProbeKind) => {
+    setKind(nextKind);
+    if (nextKind === 'http' && (!url || !url.startsWith('http'))) {
+      setUrl('https://');
+    } else if (nextKind !== 'http' && url === 'https://') {
+      setUrl('');
+    }
+  };
+
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     try {
+      const headers = kind === 'http' && headersText.trim() ? parseHeadersText(headersText) : undefined;
       await api.createProbe({
+        kind,
         name: name.trim(),
         url: url.trim(),
+        keyword: kind === 'http' || kind === 'dns' ? keyword.trim() : '',
+        dns_record_type: kind === 'dns' ? dnsRecordType : 'A',
+        headers,
         interval_sec: Math.max(15, Number(intervalSec) || 60),
         timeout_sec: Math.max(2, Number(timeoutSec) || 10),
-        expected_status: Math.max(0, Number(expectedStatus) || 0),
-        tls_warn_days: Math.max(0, Number(tlsWarnDays) || 14),
+        expected_status: kind === 'http' ? Math.max(0, Number(expectedStatus) || 0) : 0,
+        tls_warn_days: kind === 'http' ? Math.max(0, Number(tlsWarnDays) || 14) : 0,
       });
       setName('');
-      setUrl('https://');
+      setUrl(kind === 'http' ? 'https://' : '');
+      setKeyword('');
+      setHeadersText('');
+      setShowAdvanced(false);
       await load();
       setTimeout(() => void load(), 2000);
     } catch (err) {
@@ -98,8 +157,13 @@ export function ProbesPage({ onOpenAlerts }: { onOpenAlerts?: () => void }) {
     setConfirmDeleteId(null);
     setEditingId(p.id);
     setEditDraft({
+      kind: p.kind || 'http',
       name: p.name,
       url: p.url,
+      keyword: p.keyword || '',
+      dnsRecordType: p.dns_record_type || 'A',
+      headersText: '',
+      replaceHeaders: false,
       intervalSec: String(p.interval_sec),
       timeoutSec: String(p.timeout_sec),
       expectedStatus: String(p.expected_status),
@@ -113,13 +177,21 @@ export function ProbesPage({ onOpenAlerts }: { onOpenAlerts?: () => void }) {
     if (!editingId || !editDraft) return;
     setError('');
     try {
+      const headers =
+        editDraft.kind === 'http' && editDraft.replaceHeaders
+          ? parseHeadersText(editDraft.headersText)
+          : undefined;
       await api.updateProbe(editingId, {
+        kind: editDraft.kind,
         name: editDraft.name.trim(),
         url: editDraft.url.trim(),
+        keyword: editDraft.kind === 'http' || editDraft.kind === 'dns' ? editDraft.keyword.trim() : '',
+        dns_record_type: editDraft.kind === 'dns' ? editDraft.dnsRecordType : 'A',
+        headers,
         interval_sec: Math.max(15, Number(editDraft.intervalSec) || 60),
         timeout_sec: Math.max(2, Number(editDraft.timeoutSec) || 10),
-        expected_status: Math.max(0, Number(editDraft.expectedStatus) || 0),
-        tls_warn_days: Math.max(0, Number(editDraft.tlsWarnDays) || 14),
+        expected_status: editDraft.kind === 'http' ? Math.max(0, Number(editDraft.expectedStatus) || 0) : 0,
+        tls_warn_days: editDraft.kind === 'http' ? Math.max(0, Number(editDraft.tlsWarnDays) || 14) : 0,
         enabled: editDraft.enabled,
       });
       setEditingId(null);
@@ -134,8 +206,11 @@ export function ProbesPage({ onOpenAlerts }: { onOpenAlerts?: () => void }) {
     setError('');
     try {
       await api.updateProbe(p.id, {
+        kind: p.kind || 'http',
         name: p.name,
         url: p.url,
+        keyword: p.keyword || '',
+        dns_record_type: p.dns_record_type || 'A',
         interval_sec: p.interval_sec,
         timeout_sec: p.timeout_sec,
         expected_status: p.expected_status,
@@ -173,7 +248,13 @@ export function ProbesPage({ onOpenAlerts }: { onOpenAlerts?: () => void }) {
       const ok = updated.last_status === 'up';
       let text: string;
       if (ok) {
-        const parts = [`HTTP ${updated.last_code}`, `${updated.last_latency_ms} ms`];
+        const parts: string[] = [];
+        if ((updated.kind || 'http') === 'http' && updated.last_code > 0) {
+          parts.push(`HTTP ${updated.last_code}`);
+        } else {
+          parts.push((updated.kind || 'http').toUpperCase());
+        }
+        parts.push(`${updated.last_latency_ms} ms`);
         if (updated.tls_expiry_at) {
           const days = Math.floor((updated.tls_expiry_at - now) / 86400);
           parts.push(days >= 0 ? `SSL ${days}j` : 'SSL expiré');
@@ -205,9 +286,9 @@ export function ProbesPage({ onOpenAlerts }: { onOpenAlerts?: () => void }) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Sondes HTTP & SSL</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Sondes réseau (HTTP, TCP, ICMP, DNS)</h1>
           <p className="text-sm text-zinc-500 mt-0.5">
-            Surveillez la disponibilité, le temps de réponse et l’expiration des certificats TLS de vos services web.
+            Surveillez la disponibilité, le temps de réponse, les mots-clés HTTP, les ports TCP, le ping ICMP, les enregistrements DNS et les certificats SSL.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -228,7 +309,7 @@ export function ProbesPage({ onOpenAlerts }: { onOpenAlerts?: () => void }) {
         <span className="flex items-center gap-2">
           <Bell className="h-3.5 w-3.5 text-violet-500 shrink-0" />
           <span>
-            <strong>Notifications automatiques :</strong> chaque sonde active alerte en cas de coupure (HTTP), retour en ligne ou certificat SSL expirant. Pour ajuster le délai avant alerte ou surveiller la latence, créez une règle ciblant une sonde dans <strong>Alertes</strong>.
+            <strong>Notifications automatiques :</strong> chaque sonde active alerte en cas de coupure, retour en ligne ou certificat SSL expirant. Pour ajuster le délai ou la latence, créez une règle dans <strong>Alertes</strong>.
           </span>
         </span>
       </div>
@@ -285,32 +366,114 @@ export function ProbesPage({ onOpenAlerts }: { onOpenAlerts?: () => void }) {
       </div>
 
       {/* Formulaire d'ajout */}
-      <Card className="p-4">
-        <form onSubmit={create} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-end">
-          <div>
-            <label className="block text-xs text-zinc-500 mb-1">Nom</label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex. Nextcloud" required />
+      <Card className="p-4 space-y-3">
+        <form onSubmit={create} className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-3 items-end">
+            <div>
+              <label className="block text-xs text-zinc-500 mb-1">Protocole</label>
+              <Select value={kind} onChange={(e) => handleKindChange(e.target.value as ProbeKind)}>
+                <option value="http">HTTP / SSL</option>
+                <option value="tcp">TCP (port)</option>
+                <option value="icmp">ICMP (ping)</option>
+                <option value="dns">DNS</option>
+              </Select>
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-500 mb-1">Nom</label>
+              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex. Nextcloud" required />
+            </div>
+            <div className="lg:col-span-2">
+              <label className="block text-xs text-zinc-500 mb-1">
+                {kind === 'http' ? 'URL (HTTP / HTTPS)' : kind === 'tcp' ? 'Hôte:Port' : kind === 'icmp' ? 'Hôte / IP' : 'Domaine'}
+              </label>
+              <Input
+                type={kind === 'http' ? 'url' : 'text'}
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder={TARGET_PLACEHOLDERS[kind]}
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-500 mb-1">Intervalle (s)</label>
+              <Input type="number" min="15" max="86400" value={intervalSec} onChange={(e) => setIntervalSec(e.target.value)} />
+            </div>
+            {kind === 'http' ? (
+              <>
+                <div>
+                  <label className="block text-xs text-zinc-500 mb-1">Code HTTP</label>
+                  <Input type="number" min="0" max="599" value={expectedStatus} onChange={(e) => setExpectedStatus(e.target.value)} title="0 = tout code 2xx/3xx" />
+                </div>
+                <div>
+                  <label className="block text-xs text-zinc-500 mb-1">Alerte SSL (j)</label>
+                  <Input type="number" min="0" max="365" value={tlsWarnDays} onChange={(e) => setTlsWarnDays(e.target.value)} />
+                </div>
+              </>
+            ) : kind === 'dns' ? (
+              <>
+                <div>
+                  <label className="block text-xs text-zinc-500 mb-1">Type DNS</label>
+                  <Select value={dnsRecordType} onChange={(e) => setDnsRecordType(e.target.value)}>
+                    <option value="A">A</option>
+                    <option value="AAAA">AAAA</option>
+                    <option value="CNAME">CNAME</option>
+                    <option value="MX">MX</option>
+                    <option value="TXT">TXT</option>
+                    <option value="NS">NS</option>
+                  </Select>
+                </div>
+                <div>
+                  <label className="block text-xs text-zinc-500 mb-1">Valeur attendue</label>
+                  <Input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="Optionnel (ex. IP)" />
+                </div>
+              </>
+            ) : (
+              <div className="lg:col-span-2">
+                <label className="block text-xs text-zinc-500 mb-1">Timeout (s)</label>
+                <Input type="number" min="2" max="60" value={timeoutSec} onChange={(e) => setTimeoutSec(e.target.value)} />
+              </div>
+            )}
+            <Button type="submit" variant="primary" className="w-full">
+              <Plus className="h-4 w-4" />
+              Ajouter
+            </Button>
           </div>
-          <div className="lg:col-span-2">
-            <label className="block text-xs text-zinc-500 mb-1">URL (HTTP / HTTPS)</label>
-            <Input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://cloud.exemple.fr" required />
-          </div>
-          <div>
-            <label className="block text-xs text-zinc-500 mb-1">Intervalle (s)</label>
-            <Input type="number" min="15" max="86400" value={intervalSec} onChange={(e) => setIntervalSec(e.target.value)} />
-          </div>
-          <div>
-            <label className="block text-xs text-zinc-500 mb-1">Code HTTP (0 = 2xx/3xx)</label>
-            <Input type="number" min="0" max="599" value={expectedStatus} onChange={(e) => setExpectedStatus(e.target.value)} />
-          </div>
-          <div>
-            <label className="block text-xs text-zinc-500 mb-1">Alerte SSL (jours)</label>
-            <Input type="number" min="0" max="365" value={tlsWarnDays} onChange={(e) => setTlsWarnDays(e.target.value)} />
-          </div>
-          <Button type="submit" variant="primary" className="w-full">
-            <Plus className="h-4 w-4" />
-            Ajouter
-          </Button>
+
+          {kind === 'http' && (
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowAdvanced((v) => !v)}
+                className="text-xs text-violet-500 hover:underline font-medium"
+              >
+                {showAdvanced ? 'Masquer les options HTTP avancées' : '+ Options avancées (mot-clé, en-têtes / auth chiffrés)'}
+              </button>
+              {showAdvanced && (
+                <div className="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-3 pt-3 border-t border-zinc-200/70 dark:border-zinc-800">
+                  <div>
+                    <label className="block text-xs text-zinc-500 mb-1">Mot-clé attendu dans le corps de réponse</label>
+                    <Input
+                      value={keyword}
+                      onChange={(e) => setKeyword(e.target.value)}
+                      placeholder='Optionnel (ex. "status":"ok" ou Bienvenue)'
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-zinc-500 mb-1">
+                      En-têtes HTTP personnalisés (1 par ligne, chiffrés AES-256)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={headersText}
+                      onChange={(e) => setHeadersText(e.target.value)}
+                      placeholder={'Authorization: Bearer mon-token\nX-API-Key: secret'}
+                      className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-1.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-violet-500/40"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </form>
       </Card>
 
@@ -322,36 +485,107 @@ export function ProbesPage({ onOpenAlerts }: { onOpenAlerts?: () => void }) {
         </div>
         {probes.length === 0 ? (
           <p className="p-8 text-center text-xs text-zinc-500">
-            Aucune sonde HTTP configurée. Ajoutez une URL ci-dessus pour surveiller un service web et son certificat SSL.
+            Aucune sonde configurée. Ajoutez une sonde HTTP, TCP, ICMP ou DNS ci-dessus.
           </p>
         ) : (
           probes.map((p) => {
+            const pKind: ProbeKind = p.kind || 'http';
             const isEditing = editingId === p.id && editDraft !== null;
             if (isEditing && editDraft) {
               return (
                 <form key={p.id} onSubmit={saveEdit} className="p-4 bg-zinc-50/70 dark:bg-zinc-900/50 space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-zinc-500 mb-1">Protocole</label>
+                      <Select value={editDraft.kind} onChange={(e) => setEditDraft({ ...editDraft, kind: e.target.value as ProbeKind })}>
+                        <option value="http">HTTP / SSL</option>
+                        <option value="tcp">TCP</option>
+                        <option value="icmp">ICMP</option>
+                        <option value="dns">DNS</option>
+                      </Select>
+                    </div>
                     <div>
                       <label className="block text-[11px] text-zinc-500 mb-1">Nom</label>
                       <Input value={editDraft.name} onChange={(e) => setEditDraft({ ...editDraft, name: e.target.value })} required />
                     </div>
                     <div className="lg:col-span-2">
-                      <label className="block text-[11px] text-zinc-500 mb-1">URL</label>
-                      <Input type="url" value={editDraft.url} onChange={(e) => setEditDraft({ ...editDraft, url: e.target.value })} required />
+                      <label className="block text-[11px] text-zinc-500 mb-1">Cible</label>
+                      <Input
+                        type={editDraft.kind === 'http' ? 'url' : 'text'}
+                        value={editDraft.url}
+                        onChange={(e) => setEditDraft({ ...editDraft, url: e.target.value })}
+                        required
+                      />
                     </div>
                     <div>
                       <label className="block text-[11px] text-zinc-500 mb-1">Intervalle (s)</label>
                       <Input type="number" min="15" value={editDraft.intervalSec} onChange={(e) => setEditDraft({ ...editDraft, intervalSec: e.target.value })} />
                     </div>
-                    <div>
-                      <label className="block text-[11px] text-zinc-500 mb-1">Code attendu</label>
-                      <Input type="number" min="0" max="599" value={editDraft.expectedStatus} onChange={(e) => setEditDraft({ ...editDraft, expectedStatus: e.target.value })} />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] text-zinc-500 mb-1">Alerte SSL (j)</label>
-                      <Input type="number" min="0" max="365" value={editDraft.tlsWarnDays} onChange={(e) => setEditDraft({ ...editDraft, tlsWarnDays: e.target.value })} />
-                    </div>
+                    {editDraft.kind === 'http' ? (
+                      <>
+                        <div>
+                          <label className="block text-[11px] text-zinc-500 mb-1">Code attendu</label>
+                          <Input type="number" min="0" max="599" value={editDraft.expectedStatus} onChange={(e) => setEditDraft({ ...editDraft, expectedStatus: e.target.value })} />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-zinc-500 mb-1">Alerte SSL (j)</label>
+                          <Input type="number" min="0" max="365" value={editDraft.tlsWarnDays} onChange={(e) => setEditDraft({ ...editDraft, tlsWarnDays: e.target.value })} />
+                        </div>
+                      </>
+                    ) : editDraft.kind === 'dns' ? (
+                      <>
+                        <div>
+                          <label className="block text-[11px] text-zinc-500 mb-1">Type DNS</label>
+                          <Select value={editDraft.dnsRecordType} onChange={(e) => setEditDraft({ ...editDraft, dnsRecordType: e.target.value })}>
+                            <option value="A">A</option>
+                            <option value="AAAA">AAAA</option>
+                            <option value="CNAME">CNAME</option>
+                            <option value="MX">MX</option>
+                            <option value="TXT">TXT</option>
+                            <option value="NS">NS</option>
+                          </Select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-zinc-500 mb-1">Valeur attendue</label>
+                          <Input value={editDraft.keyword} onChange={(e) => setEditDraft({ ...editDraft, keyword: e.target.value })} />
+                        </div>
+                      </>
+                    ) : (
+                      <div className="lg:col-span-2">
+                        <label className="block text-[11px] text-zinc-500 mb-1">Timeout (s)</label>
+                        <Input type="number" min="2" max="60" value={editDraft.timeoutSec} onChange={(e) => setEditDraft({ ...editDraft, timeoutSec: e.target.value })} />
+                      </div>
+                    )}
                   </div>
+
+                  {editDraft.kind === 'http' && (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] text-zinc-500 mb-1">Mot-clé attendu</label>
+                        <Input value={editDraft.keyword} onChange={(e) => setEditDraft({ ...editDraft, keyword: e.target.value })} placeholder="Optionnel" />
+                      </div>
+                      <div>
+                        <label className="flex items-center gap-2 text-[11px] text-zinc-500 mb-1">
+                          <input
+                            type="checkbox"
+                            checked={editDraft.replaceHeaders}
+                            onChange={(e) => setEditDraft({ ...editDraft, replaceHeaders: e.target.checked })}
+                          />
+                          Remplacer / effacer les en-têtes chiffrés {p.header_keys?.length ? `(actuels : ${p.header_keys.join(', ')})` : ''}
+                        </label>
+                        {editDraft.replaceHeaders && (
+                          <textarea
+                            rows={2}
+                            value={editDraft.headersText}
+                            onChange={(e) => setEditDraft({ ...editDraft, headersText: e.target.value })}
+                            placeholder="Laisser vide pour effacer les en-têtes"
+                            className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-1.5 text-xs font-mono"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex items-center justify-end gap-2">
                     <Button type="button" size="sm" variant="ghost" onClick={() => { setEditingId(null); setEditDraft(null); }}>
                       <X className="h-3.5 w-3.5" />
@@ -376,19 +610,40 @@ export function ProbesPage({ onOpenAlerts }: { onOpenAlerts?: () => void }) {
                     <Badge tone={p.last_status === 'up' ? 'ok' : p.last_status === 'down' ? 'err' : 'neutral'}>
                       {p.last_status === 'up' ? 'En ligne' : p.last_status === 'down' ? 'Hors ligne' : 'En attente'}
                     </Badge>
+                    <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-violet-500/10 text-violet-600 dark:text-violet-400 font-semibold">
+                      {pKind === 'dns' ? `DNS ${p.dns_record_type || 'A'}` : KIND_LABELS[pKind]}
+                    </span>
                     <span className="font-semibold text-sm">{p.name}</span>
-                    <a
-                      href={p.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-xs text-zinc-500 hover:text-violet-500 inline-flex items-center gap-1 truncate max-w-xs"
-                    >
-                      {p.url}
-                      <ExternalLink className="h-3 w-3 shrink-0" />
-                    </a>
-                    {p.last_code > 0 && (
+                    {pKind === 'http' ? (
+                      <a
+                        href={p.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-xs text-zinc-500 hover:text-violet-500 inline-flex items-center gap-1 truncate max-w-xs"
+                      >
+                        {p.url}
+                        <ExternalLink className="h-3 w-3 shrink-0" />
+                      </a>
+                    ) : (
+                      <span className="font-mono text-xs text-zinc-500 truncate max-w-xs">{p.url}</span>
+                    )}
+                    {pKind === 'http' && p.last_code > 0 && (
                       <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">
                         HTTP {p.last_code}
+                      </span>
+                    )}
+                    {p.keyword && (
+                      <span className="text-[11px] px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">
+                        mot-clé: {p.keyword}
+                      </span>
+                    )}
+                    {p.has_headers && (
+                      <span
+                        title={`En-têtes chiffrés : ${(p.header_keys || []).join(', ')}`}
+                        className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                      >
+                        <KeyRound className="h-2.5 w-2.5" />
+                        {p.header_keys?.length || 1} en-tête(s)
                       </span>
                     )}
                     {p.last_checked_at > 0 && (
@@ -431,7 +686,7 @@ export function ProbesPage({ onOpenAlerts }: { onOpenAlerts?: () => void }) {
                         checks.map((c) => (
                           <span
                             key={c.id}
-                            title={`${fmtDateTime(c.checked_at)} — ${c.up ? `OK (HTTP ${c.status_code}, ${c.latency_ms} ms)` : c.error || 'Hors ligne'}`}
+                            title={`${fmtDateTime(c.checked_at)} — ${c.up ? `OK (${pKind === 'http' && c.status_code > 0 ? `HTTP ${c.status_code}, ` : ''}${c.latency_ms} ms)` : c.error || 'Hors ligne'}`}
                             className={`w-1.5 h-3.5 rounded-sm ${c.up ? 'bg-emerald-500' : 'bg-red-500'}`}
                           />
                         ))

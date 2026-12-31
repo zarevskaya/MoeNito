@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 
 	"moenito/hub/internal/domain"
@@ -21,19 +22,29 @@ func (r *ProbeRepo) SetReadDB(rd *sql.DB) {
 	}
 }
 
-const probeCols = `id, name, url, interval_sec, timeout_sec, expected_status, tls_warn_days, enabled, last_status, last_code, last_latency_ms, last_error, tls_expiry_at, last_checked_at, created_at, updated_at`
+const probeCols = `id, name, kind, url, keyword, dns_record_type, headers_enc, headers_keys, interval_sec, timeout_sec, expected_status, tls_warn_days, enabled, last_status, last_code, last_latency_ms, last_error, tls_expiry_at, last_checked_at, created_at, updated_at`
 
 func scanProbe(row interface{ Scan(dest ...any) error }) (*domain.HTTPProbe, error) {
 	var p domain.HTTPProbe
 	var en int
+	var keysJSON string
 	err := row.Scan(
-		&p.ID, &p.Name, &p.URL, &p.IntervalSec, &p.TimeoutSec, &p.ExpectedStatus, &p.TLSWarnDays, &en,
+		&p.ID, &p.Name, &p.Kind, &p.URL, &p.Keyword, &p.DNSRecordType, &p.HeadersEnc, &keysJSON,
+		&p.IntervalSec, &p.TimeoutSec, &p.ExpectedStatus, &p.TLSWarnDays, &en,
 		&p.LastStatus, &p.LastCode, &p.LastLatencyMs, &p.LastError, &p.TLSExpiryAt, &p.LastCheckedAt,
 		&p.CreatedAt, &p.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
+	if p.Kind == "" {
+		p.Kind = "http"
+	}
+	if p.DNSRecordType == "" {
+		p.DNSRecordType = "A"
+	}
+	_ = json.Unmarshal([]byte(keysJSON), &p.HeaderKeys)
+	p.HasHeaders = p.HeadersEnc != "" && len(p.HeaderKeys) > 0
 	p.Enabled = en == 1
 	return &p, nil
 }
@@ -68,9 +79,20 @@ func (r *ProbeRepo) Create(ctx context.Context, p domain.HTTPProbe) error {
 	if p.Enabled {
 		en = 1
 	}
+	if p.Kind == "" {
+		p.Kind = "http"
+	}
+	if p.DNSRecordType == "" {
+		p.DNSRecordType = "A"
+	}
+	keysJSON, _ := json.Marshal(p.HeaderKeys)
+	if len(p.HeaderKeys) == 0 {
+		keysJSON = []byte("[]")
+	}
 	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO http_probes (`+probeCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.ID, p.Name, p.URL, p.IntervalSec, p.TimeoutSec, p.ExpectedStatus, p.TLSWarnDays, en,
+		`INSERT INTO http_probes (`+probeCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.ID, p.Name, p.Kind, p.URL, p.Keyword, p.DNSRecordType, p.HeadersEnc, string(keysJSON),
+		p.IntervalSec, p.TimeoutSec, p.ExpectedStatus, p.TLSWarnDays, en,
 		p.LastStatus, p.LastCode, p.LastLatencyMs, p.LastError, p.TLSExpiryAt, p.LastCheckedAt,
 		p.CreatedAt, p.UpdatedAt)
 	return err
@@ -81,9 +103,20 @@ func (r *ProbeRepo) Update(ctx context.Context, p domain.HTTPProbe) (bool, error
 	if p.Enabled {
 		en = 1
 	}
+	if p.Kind == "" {
+		p.Kind = "http"
+	}
+	if p.DNSRecordType == "" {
+		p.DNSRecordType = "A"
+	}
+	keysJSON, _ := json.Marshal(p.HeaderKeys)
+	if len(p.HeaderKeys) == 0 {
+		keysJSON = []byte("[]")
+	}
 	res, err := r.db.ExecContext(ctx,
-		`UPDATE http_probes SET name=?, url=?, interval_sec=?, timeout_sec=?, expected_status=?, tls_warn_days=?, enabled=?, updated_at=? WHERE id=?`,
-		p.Name, p.URL, p.IntervalSec, p.TimeoutSec, p.ExpectedStatus, p.TLSWarnDays, en, p.UpdatedAt, p.ID)
+		`UPDATE http_probes SET name=?, kind=?, url=?, keyword=?, dns_record_type=?, headers_enc=?, headers_keys=?, interval_sec=?, timeout_sec=?, expected_status=?, tls_warn_days=?, enabled=?, updated_at=? WHERE id=?`,
+		p.Name, p.Kind, p.URL, p.Keyword, p.DNSRecordType, p.HeadersEnc, string(keysJSON),
+		p.IntervalSec, p.TimeoutSec, p.ExpectedStatus, p.TLSWarnDays, en, p.UpdatedAt, p.ID)
 	if err != nil {
 		return false, err
 	}

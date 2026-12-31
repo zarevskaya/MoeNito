@@ -112,6 +112,7 @@ func main() {
 	alertSvc.SetProbes(probeRepo)
 	probeSvc := service.NewProbeService(probeRepo, bus, logger)
 	probeSvc.SetAlerts(alertSvc)
+	probeSvc.SetCipher(notifCipher)
 	ingestSvc := service.NewIngestService(agentRepo, metricsRepo, alertSvc, state, bus)
 	ingestSvc.SetConnEvents(connEventRepo)
 	retentionSvc := service.NewRetentionService(metricsRepo, sessionRepo, osJobRepo, alertSvc, cfg.RetentionRaw, cfg.Retention5m, cfg.Retention1h, logger)

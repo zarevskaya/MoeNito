@@ -28,18 +28,33 @@ func (h *ProbeHandler) List(w http.ResponseWriter, r *http.Request) {
 
 func (h *ProbeHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Name           string `json:"name"`
-		URL            string `json:"url"`
-		IntervalSec    int    `json:"interval_sec"`
-		TimeoutSec     int    `json:"timeout_sec"`
-		ExpectedStatus int    `json:"expected_status"`
-		TLSWarnDays    int    `json:"tls_warn_days"`
+		Kind           string            `json:"kind"`
+		Name           string            `json:"name"`
+		URL            string            `json:"url"`
+		Keyword        string            `json:"keyword"`
+		DNSRecordType  string            `json:"dns_record_type"`
+		Headers        map[string]string `json:"headers"`
+		IntervalSec    int               `json:"interval_sec"`
+		TimeoutSec     int               `json:"timeout_sec"`
+		ExpectedStatus int               `json:"expected_status"`
+		TLSWarnDays    int               `json:"tls_warn_days"`
 	}
-	if err := decodeJSON(r, &body, 8<<10); err != nil {
+	if err := decodeJSON(r, &body, 32<<10); err != nil {
 		writeErr(w, http.StatusBadRequest, "Requête JSON invalide")
 		return
 	}
-	p, err := h.probes.Create(r.Context(), body.Name, body.URL, body.IntervalSec, body.TimeoutSec, body.ExpectedStatus, body.TLSWarnDays)
+	p, err := h.probes.CreateWithOptions(r.Context(), service.ProbeInput{
+		Kind:           body.Kind,
+		Name:           body.Name,
+		URL:            body.URL,
+		Keyword:        body.Keyword,
+		DNSRecordType:  body.DNSRecordType,
+		Headers:        body.Headers,
+		IntervalSec:    body.IntervalSec,
+		TimeoutSec:     body.TimeoutSec,
+		ExpectedStatus: body.ExpectedStatus,
+		TLSWarnDays:    body.TLSWarnDays,
+	})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -50,19 +65,35 @@ func (h *ProbeHandler) Create(w http.ResponseWriter, r *http.Request) {
 func (h *ProbeHandler) Update(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var body struct {
-		Name           string `json:"name"`
-		URL            string `json:"url"`
-		IntervalSec    int    `json:"interval_sec"`
-		TimeoutSec     int    `json:"timeout_sec"`
-		ExpectedStatus int    `json:"expected_status"`
-		TLSWarnDays    int    `json:"tls_warn_days"`
-		Enabled        *bool  `json:"enabled"`
+		Kind           string            `json:"kind"`
+		Name           string            `json:"name"`
+		URL            string            `json:"url"`
+		Keyword        string            `json:"keyword"`
+		DNSRecordType  string            `json:"dns_record_type"`
+		Headers        map[string]string `json:"headers"`
+		IntervalSec    int               `json:"interval_sec"`
+		TimeoutSec     int               `json:"timeout_sec"`
+		ExpectedStatus int               `json:"expected_status"`
+		TLSWarnDays    int               `json:"tls_warn_days"`
+		Enabled        *bool             `json:"enabled"`
 	}
-	if err := decodeJSON(r, &body, 8<<10); err != nil {
+	if err := decodeJSON(r, &body, 32<<10); err != nil {
 		writeErr(w, http.StatusBadRequest, "Requête JSON invalide")
 		return
 	}
-	p, err := h.probes.Update(r.Context(), id, body.Name, body.URL, body.IntervalSec, body.TimeoutSec, body.ExpectedStatus, body.TLSWarnDays, body.Enabled)
+	p, err := h.probes.UpdateWithOptions(r.Context(), id, service.ProbeInput{
+		Kind:           body.Kind,
+		Name:           body.Name,
+		URL:            body.URL,
+		Keyword:        body.Keyword,
+		DNSRecordType:  body.DNSRecordType,
+		Headers:        body.Headers,
+		IntervalSec:    body.IntervalSec,
+		TimeoutSec:     body.TimeoutSec,
+		ExpectedStatus: body.ExpectedStatus,
+		TLSWarnDays:    body.TLSWarnDays,
+		Enabled:        body.Enabled,
+	})
 	if err != nil {
 		status := http.StatusBadRequest
 		if strings.Contains(err.Error(), "introuvable") {

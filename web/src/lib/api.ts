@@ -234,6 +234,7 @@ export interface SecurityModulesConfig {
 export interface AlertExclusions {
   disks?: string[];
   containers?: string[];
+  services?: string[];
 }
 
 export interface Agent {
@@ -297,6 +298,8 @@ export interface AlertRule {
     | 'os_security_updates'
     | 'os_reboot_required'
     | 'fail2ban_down'
+    | 'smart_failed'
+    | 'service_down'
     | 'probe_down'
     | 'probe_latency_ms'
     | 'probe_tls_expiry';
@@ -346,10 +349,17 @@ export interface HTTPProbeCheck {
   checked_at: number;
 }
 
+export type ProbeKind = 'http' | 'tcp' | 'icmp' | 'dns';
+
 export interface HTTPProbe {
   id: string;
   name: string;
+  kind: ProbeKind;
   url: string;
+  keyword?: string;
+  dns_record_type?: string;
+  header_keys?: string[];
+  has_headers?: boolean;
   interval_sec: number;
   timeout_sec: number;
   expected_status: number;
@@ -495,8 +505,12 @@ export const api = {
 
   listProbes: () => req<{ probes: HTTPProbe[] }>('GET', '/api/v1/probes'),
   createProbe: (payload: {
+    kind?: ProbeKind;
     name: string;
     url: string;
+    keyword?: string;
+    dns_record_type?: string;
+    headers?: Record<string, string>;
     interval_sec: number;
     timeout_sec: number;
     expected_status: number;
@@ -505,8 +519,12 @@ export const api = {
   updateProbe: (
     id: string,
     payload: {
+      kind?: ProbeKind;
       name: string;
       url: string;
+      keyword?: string;
+      dns_record_type?: string;
+      headers?: Record<string, string>;
       interval_sec: number;
       timeout_sec: number;
       expected_status: number;
