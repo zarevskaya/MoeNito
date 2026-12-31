@@ -469,6 +469,8 @@ export function App() {
       <AuthPage
         needsSetup={auth.needs_setup}
         setupCodeRequired={Boolean(auth.setup_code_required)}
+        oidcEnabled={Boolean(auth.oidc_enabled)}
+        oidcProviderName={auth.oidc_provider_name || 'SSO'}
         onSuccess={loadAuth}
       />
     );

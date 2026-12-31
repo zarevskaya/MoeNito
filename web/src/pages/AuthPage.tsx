@@ -6,10 +6,14 @@ import { Button, Card, Input } from '../components/ui/Primitives';
 export function AuthPage({
   needsSetup,
   setupCodeRequired = false,
+  oidcEnabled = false,
+  oidcProviderName = 'SSO',
   onSuccess,
 }: {
   needsSetup: boolean;
   setupCodeRequired?: boolean;
+  oidcEnabled?: boolean;
+  oidcProviderName?: string;
   onSuccess: () => void;
 }) {
   const [username, setUsername] = useState('');
@@ -18,7 +22,18 @@ export function AuthPage({
   const [setupCode, setSetupCode] = useState('');
   const [totpRequired, setTotpRequired] = useState(false);
   const [totpCode, setTotpCode] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    const params = new URLSearchParams(window.location.search);
+    const oidcErr = params.get('oidc_error');
+    if (oidcErr) {
+      params.delete('oidc_error');
+      const next = params.toString();
+      window.history.replaceState({}, '', window.location.pathname + (next ? `?${next}` : ''));
+      return oidcErr;
+    }
+    return '';
+  });
   const [loading, setLoading] = useState(false);
 
   const submit = async (e: React.FormEvent) => {
@@ -128,6 +143,17 @@ export function AuthPage({
             <Lock className="h-4 w-4" />
             {loading ? 'Veuillez patienter…' : needsSetup ? 'Initialiser MoeNito' : 'Connexion'}
           </Button>
+
+          {!needsSetup && oidcEnabled && (
+            <div className="pt-2 border-t border-zinc-200/70 dark:border-zinc-800">
+              <a
+                href="/api/v1/auth/oidc/login"
+                className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm font-medium transition"
+              >
+                Se connecter avec {oidcProviderName || 'SSO'}
+              </a>
+            </div>
+          )}
         </form>
       </Card>
     </div>

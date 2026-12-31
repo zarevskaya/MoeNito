@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Check, Copy, Lock, Smartphone } from 'lucide-react';
 import { api } from '../../lib/api';
 import { Badge, Button, Card, Input } from '../ui/Primitives';
+import { OIDCCard } from './OIDCCard';
 
 export function AccountTab({
   totpEnabled,
@@ -270,6 +271,8 @@ export function AccountTab({
           </form>
         )}
       </Card>
+
+      <OIDCCard />
     </div>
   );
 }

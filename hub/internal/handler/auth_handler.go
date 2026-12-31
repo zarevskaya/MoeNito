@@ -10,6 +10,7 @@ import (
 
 type AuthHandler struct {
 	auth    *service.AuthService
+	oidc    *service.OIDCService
 	cfg     *config.Config
 	version string
 	limiter *loginLimiter
@@ -17,6 +18,10 @@ type AuthHandler struct {
 
 func NewAuthHandler(auth *service.AuthService, cfg *config.Config, version string) *AuthHandler {
 	return &AuthHandler{auth: auth, cfg: cfg, version: version, limiter: newLoginLimiter()}
+}
+
+func (h *AuthHandler) SetOIDC(oidc *service.OIDCService) {
+	h.oidc = oidc
 }
 
 func (h *AuthHandler) Status(w http.ResponseWriter, r *http.Request) {
@@ -31,12 +36,21 @@ func (h *AuthHandler) Status(w http.ResponseWriter, r *http.Request) {
 			user = u
 		}
 	}
+	var oidcEnabled bool
+	var oidcProvider string
+	if h.oidc != nil {
+		ocfg, _ := h.oidc.GetConfig(r.Context())
+		oidcEnabled = ocfg.Enabled && ocfg.IssuerURL != "" && ocfg.ClientID != ""
+		oidcProvider = ocfg.ProviderName
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"needs_setup":         needsSetup,
 		"setup_code_required": needsSetup && h.auth.SetupCodeRequired(),
 		"authenticated":       user != nil,
 		"user":                user,
 		"version":             h.version,
+		"oidc_enabled":        oidcEnabled,
+		"oidc_provider_name":  oidcProvider,
 	})
 }
 

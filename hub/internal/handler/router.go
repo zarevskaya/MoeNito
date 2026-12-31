@@ -19,6 +19,7 @@ type RouterDeps struct {
 	AuthSvc      *service.AuthService
 	APITokenRepo *repository.APITokenRepo
 	AuthH        *AuthHandler
+	OIDCH        *OIDCHandler
 	AgentH       *AgentHandler
 	AlertH       *AlertHandler
 	OSUpdateH    *OSUpdateHandler
@@ -71,6 +72,10 @@ func NewRouter(d RouterDeps) http.Handler {
 			pub.Post("/auth/setup", d.AuthH.Setup)
 			pub.Post("/auth/login", d.AuthH.Login)
 			pub.Post("/auth/logout", d.AuthH.Logout)
+			if d.OIDCH != nil {
+				pub.Get("/auth/oidc/login", d.OIDCH.Login)
+				pub.Get("/auth/oidc/callback", d.OIDCH.Callback)
+			}
 			if d.StatusPageH != nil {
 				pub.Get("/public/status", d.StatusPageH.PublicStatus)
 			}
@@ -160,6 +165,10 @@ func NewRouter(d RouterDeps) http.Handler {
 			priv.Post("/auth/totp/setup", d.AuthH.TOTPSetup)
 			priv.Post("/auth/totp/enable", d.AuthH.TOTPEnable)
 			priv.Post("/auth/totp/disable", d.AuthH.TOTPDisable)
+			if d.OIDCH != nil {
+				priv.Get("/auth/oidc/config", d.OIDCH.GetConfig)
+				priv.Put("/auth/oidc/config", d.OIDCH.UpdateConfig)
+			}
 			priv.Post("/notifications/channels", d.SettingsH.SaveChannel)
 			priv.Post("/notifications/channels/{id}/test", d.SettingsH.TestChannel)
 			priv.Delete("/notifications/channels/{id}", d.SettingsH.DeleteChannel)

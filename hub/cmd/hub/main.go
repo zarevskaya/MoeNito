@@ -100,6 +100,7 @@ func main() {
 
 	// Services
 	authSvc := service.NewAuthService(userRepo, sessionRepo, cfg.SessionTTL, settingsRepo, notifCipher)
+	oidcSvc := service.NewOIDCService(settingsRepo, notifCipher)
 	if setupCode, err := authSvc.InitSetupCode(context.Background()); err != nil {
 		logger.Warn("failed to init setup code", "error", err)
 	} else if setupCode != "" {
@@ -137,11 +138,15 @@ func main() {
 	wsAgentH := handler.NewWSAgentHandler(ingestSvc, osUpdateSvc, logsSvc, state, cfg, logger)
 	settingsH.SetOnAgentsImported(wsAgentH.ResetRateLimiter)
 
+	authH := handler.NewAuthHandler(authSvc, cfg, version)
+	authH.SetOIDC(oidcSvc)
+
 	router := handler.NewRouter(handler.RouterDeps{
 		Cfg:          cfg,
 		AuthSvc:      authSvc,
 		APITokenRepo: apiTokenRepo,
-		AuthH:        handler.NewAuthHandler(authSvc, cfg, version),
+		AuthH:        authH,
+		OIDCH:        handler.NewOIDCHandler(oidcSvc, authSvc, cfg),
 		AgentH:       handler.NewAgentHandler(agentSvc, cfg, version),
 		AlertH:       handler.NewAlertHandler(alertSvc),
 		OSUpdateH:    handler.NewOSUpdateHandler(osUpdateSvc),

@@ -111,6 +111,19 @@ func (s *AuthService) NeedsSetup(ctx context.Context) (bool, error) {
 	return !has, err
 }
 
+// CreateAdminSession crée une session pour le compte administrateur unique (utilisé par SSO/OIDC après vérification).
+func (s *AuthService) CreateAdminSession(ctx context.Context, ip, ua string) (*domain.User, string, error) {
+	u, err := s.users.GetAdmin(ctx)
+	if err != nil || u == nil {
+		return nil, "", errors.New("compte administrateur introuvable")
+	}
+	token, err := s.createSession(ctx, u.ID, ip, ua, time.Now().Unix())
+	if err != nil {
+		return nil, "", err
+	}
+	return u, token, nil
+}
+
 func (s *AuthService) SetupAdmin(ctx context.Context, username, password, setupCode, ip, ua string) (*domain.User, string, error) {
 	has, err := s.users.HasAny(ctx)
 	if err != nil {

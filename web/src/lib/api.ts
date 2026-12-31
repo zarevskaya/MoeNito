@@ -481,6 +481,18 @@ export interface AuthStatus {
   authenticated: boolean;
   user?: { id: number; username: string };
   version: string;
+  oidc_enabled?: boolean;
+  oidc_provider_name?: string;
+}
+
+export interface OIDCConfig {
+  enabled: boolean;
+  provider_name: string;
+  issuer_url: string;
+  client_id: string;
+  has_secret: boolean;
+  allowed_emails: string;
+  scopes: string;
 }
 
 export interface ImportConfigResult {
@@ -656,6 +668,17 @@ export const api = {
   getStatusPageConfig: () => req<StatusPageConfig>('GET', '/api/v1/status-page/config'),
   updateStatusPageConfig: (cfg: StatusPageConfig) => req<StatusPageConfig>('PUT', '/api/v1/status-page/config', cfg),
   getPublicStatus: () => req<PublicStatusResponse>('GET', '/api/v1/public/status'),
+
+  getOIDCConfig: () => req<{ config: OIDCConfig; redirect_uri: string }>('GET', '/api/v1/auth/oidc/config'),
+  updateOIDCConfig: (payload: {
+    enabled: boolean;
+    provider_name: string;
+    issuer_url: string;
+    client_id: string;
+    client_secret?: string;
+    allowed_emails: string;
+    scopes: string;
+  }) => req<{ config: OIDCConfig; redirect_uri: string }>('PUT', '/api/v1/auth/oidc/config', payload),
 
   getSettings: () => req<{ settings: Record<string, unknown>; channels: NotificationChannel[]; retention: { raw_hours: number; '5m_days': number; '1h_days': number } }>('GET', '/api/v1/settings'),
   updateSettings: (patch: Record<string, unknown>) => req<{ ok: boolean }>('PUT', '/api/v1/settings', patch),
