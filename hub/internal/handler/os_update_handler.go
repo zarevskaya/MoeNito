@@ -116,27 +116,160 @@ SOCK_DIR = "/run/moenito"
 SOCK_PATH = "/run/moenito/updater.sock"
 RUN_LOCK = threading.Lock()
 
-COMMANDS = {
-    "check": ["apt-get", "-o", "DPkg::Lock::Timeout=60", "update"],
-    "upgrade": [
-        "apt-get",
-        "-o", "DPkg::Lock::Timeout=60",
-        "-o", "Dpkg::Options::=--force-confdef",
-        "-o", "Dpkg::Options::=--force-confold",
-        "upgrade",
-        "--with-new-pkgs",
-        "-y",
-    ],
-    "autoremove": [
-        "apt-get",
-        "-o", "DPkg::Lock::Timeout=60",
-        "-o", "Dpkg::Options::=--force-confdef",
-        "-o", "Dpkg::Options::=--force-confold",
-        "autoremove",
-        "-y",
-    ],
-    "reboot": ["systemctl", "reboot"],
+def detect_pkg_manager():
+    for mgr, bin_name in (("apt", "apt-get"), ("dnf", "dnf"), ("yum", "yum"), ("pacman", "pacman"), ("apk", "apk")):
+        if shutil.which(bin_name):
+            return mgr
+    return "apt"
+
+PKG_MANAGER = detect_pkg_manager()
+
+COMMANDS_BY_MGR = {
+    "apt": {
+        "check": ["apt-get", "-o", "DPkg::Lock::Timeout=60", "update"],
+        "upgrade": [
+            "apt-get",
+            "-o", "DPkg::Lock::Timeout=60",
+            "-o", "Dpkg::Options::=--force-confdef",
+            "-o", "Dpkg::Options::=--force-confold",
+            "upgrade",
+            "--with-new-pkgs",
+            "-y",
+        ],
+        "autoremove": [
+            "apt-get",
+            "-o", "DPkg::Lock::Timeout=60",
+            "-o", "Dpkg::Options::=--force-confdef",
+            "-o", "Dpkg::Options::=--force-confold",
+            "autoremove",
+            "-y",
+        ],
+        "reboot": ["systemctl", "reboot"],
+    },
+    "dnf": {
+        "check": ["dnf", "makecache", "--refresh", "-q"],
+        "upgrade": ["dnf", "upgrade", "-y"],
+        "autoremove": ["dnf", "autoremove", "-y"],
+        "reboot": ["systemctl", "reboot"],
+    },
+    "yum": {
+        "check": ["yum", "makecache", "-q"],
+        "upgrade": ["yum", "update", "-y"],
+        "autoremove": ["yum", "autoremove", "-y"],
+        "reboot": ["systemctl", "reboot"],
+    },
+    "pacman": {
+        "check": ["pacman", "-Sy", "--noconfirm"],
+        "upgrade": ["pacman", "-Syu", "--noconfirm"],
+        "autoremove": ["pacman", "-Sc", "--noconfirm"],
+        "reboot": ["systemctl", "reboot"],
+    },
+    "apk": {
+        "check": ["apk", "update"],
+        "upgrade": ["apk", "upgrade"],
+        "autoremove": ["apk", "cache", "clean"],
+        "reboot": ["reboot"],
+    },
 }
+
+COMMANDS = COMMANDS_BY_MGR.get(PKG_MANAGER, COMMANDS_BY_MGR["apt"])
+
+def collect_os_status():
+    if PKG_MANAGER == "apt":
+        return collect_apt_status()
+    env = os.environ.copy()
+    env["LANG"] = "C.UTF-8"
+    env["LC_ALL"] = "C.UTF-8"
+    pkgs = []
+    sec_count = 0
+    if PKG_MANAGER in ("dnf", "yum"):
+        proc = subprocess.run([PKG_MANAGER, "check-update", "-q"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=30, env=env)
+        for line in proc.stdout.splitlines():
+            parts = line.strip().split()
+            if len(parts) >= 3 and "." in parts[0]:
+                pkgs.append(parts[0])
+        sec_proc = subprocess.run([PKG_MANAGER, "updateinfo", "list", "security", "-q"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=20, env=env)
+        sec_count = sum(1 for l in sec_proc.stdout.splitlines() if l.strip())
+    elif PKG_MANAGER == "pacman":
+        cmd = ["checkupdates"] if shutil.which("checkupdates") else ["pacman", "-Qu"]
+        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=25, env=env)
+        for line in proc.stdout.splitlines():
+            parts = line.strip().split()
+            if parts:
+                pkgs.append(parts[0])
+    elif PKG_MANAGER == "apk":
+        proc = subprocess.run(["apk", "version", "-l", "<"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=20, env=env)
+        for line in proc.stdout.splitlines():
+            line = line.strip()
+            if line and not line.startswith("Installed:"):
+                pkgs.append(line.split()[0])
+    pkgs = sorted(set(pkgs))
+    return {
+        "available": len(pkgs),
+        "security": sec_count,
+        "autoremovable": 0,
+        "reboot_required": os.path.exists("/var/run/reboot-required") or os.path.exists("/run/reboot-required"),
+        "reboot_packages": [],
+        "manager": PKG_MANAGER,
+        "checked_at": int(time.time()),
+        "packages": pkgs[:30],
+    }
+
+def collect_hardware_extra():
+    gpus = []
+    if shutil.which("nvidia-smi"):
+        try:
+            p = subprocess.run(
+                ["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw", "--format=csv,noheader,nounits"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=8,
+            )
+            if p.returncode == 0:
+                for line in p.stdout.splitlines():
+                    parts = [x.strip() for x in line.split(",")]
+                    if len(parts) >= 6:
+                        def _f(v):
+                            try:
+                                return float(v)
+                            except Exception:
+                                return 0.0
+                        gpus.append({
+                            "name": parts[0],
+                            "vendor": "nvidia",
+                            "util_pct": _f(parts[1]),
+                            "mem_used_mb": _f(parts[2]),
+                            "mem_total_mb": _f(parts[3]),
+                            "temp_c": _f(parts[4]),
+                            "power_w": _f(parts[5]),
+                        })
+        except Exception:
+            pass
+
+    zfs = []
+    if shutil.which("zpool"):
+        try:
+            p = subprocess.run(
+                ["zpool", "list", "-H", "-p", "-o", "name,health,size,alloc,free"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=8,
+            )
+            if p.returncode == 0:
+                for line in p.stdout.splitlines():
+                    parts = line.strip().split("\t")
+                    if len(parts) >= 5:
+                        size_b = int(parts[2]) if parts[2].isdigit() else 0
+                        alloc_b = int(parts[3]) if parts[3].isdigit() else 0
+                        free_b = int(parts[4]) if parts[4].isdigit() else 0
+                        used_pct = round(alloc_b * 100.0 / size_b, 1) if size_b > 0 else 0.0
+                        zfs.append({
+                            "name": parts[0],
+                            "state": parts[1].upper(),
+                            "size_bytes": size_b,
+                            "alloc_bytes": alloc_b,
+                            "free_bytes": free_b,
+                            "used_pct": used_pct,
+                        })
+        except Exception:
+            pass
+    return {"gpus": gpus, "zfs": zfs}
 
 def collect_apt_status():
     env = os.environ.copy()
@@ -499,9 +632,16 @@ def handle_client(conn):
 
     if action == "status":
         try:
-            send_msg(conn, {"type": "status", "ok": True, "info": collect_apt_status()})
+            send_msg(conn, {"type": "status", "ok": True, "info": collect_os_status()})
         except Exception as exc:
             send_msg(conn, {"type": "status", "ok": False, "error": str(exc)})
+        return
+
+    if action == "hardware":
+        try:
+            send_msg(conn, {"type": "hardware", "ok": True, "hardware": collect_hardware_extra()})
+        except Exception as exc:
+            send_msg(conn, {"type": "hardware", "ok": False, "error": str(exc)})
         return
 
     if action == "smart":

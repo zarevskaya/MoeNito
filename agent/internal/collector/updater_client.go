@@ -32,14 +32,15 @@ type updaterReq struct {
 }
 
 type updaterMsg struct {
-	Type    string              `json:"type"` // "pong" | "status" | "smart" | "logs" | "log" | "done"
-	Line    string              `json:"line,omitempty"`
-	OK      bool                `json:"ok,omitempty"`
-	Error   string              `json:"error,omitempty"`
-	Info    *OSUpdatesInfo      `json:"info,omitempty"`
-	Disks   []SmartDisk         `json:"disks,omitempty"`
-	Journal bool                `json:"journal,omitempty"`
-	Entries []protocol.LogEntry `json:"entries,omitempty"`
+	Type     string              `json:"type"` // "pong" | "status" | "smart" | "hardware" | "logs" | "log" | "done"
+	Line     string              `json:"line,omitempty"`
+	OK       bool                `json:"ok,omitempty"`
+	Error    string              `json:"error,omitempty"`
+	Info     *OSUpdatesInfo      `json:"info,omitempty"`
+	Disks    []SmartDisk         `json:"disks,omitempty"`
+	Hardware *HardwareExtra      `json:"hardware,omitempty"`
+	Journal  bool                `json:"journal,omitempty"`
+	Entries  []protocol.LogEntry `json:"entries,omitempty"`
 }
 
 // JournalAvailable vérifie si moenito-updater supporte l'action logs avec journalctl.
@@ -102,6 +103,34 @@ func (u *UpdaterClient) JournalLogs(ctx context.Context, scope string, lines int
 		return nil, errors.New("journalctl indisponible")
 	}
 	return msg.Entries, nil
+}
+
+// Hardware interroge moenito-updater pour obtenir les métriques NVIDIA (nvidia-smi) et ZFS (zpool).
+func (u *UpdaterClient) Hardware(ctx context.Context) (*HardwareExtra, error) {
+	var d net.Dialer
+	d.Timeout = 2 * time.Second
+	conn, err := d.DialContext(ctx, "unix", u.sockPath)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := conn.Write([]byte(`{"action":"hardware"}` + "\n")); err != nil {
+		return nil, err
+	}
+	sc := bufio.NewScanner(conn)
+	sc.Buffer(make([]byte, 0, 32*1024), 256*1024)
+	if !sc.Scan() {
+		return nil, errors.New("aucune réponse hardware de moenito-updater")
+	}
+	var msg updaterMsg
+	if err := json.Unmarshal(sc.Bytes(), &msg); err != nil {
+		return nil, err
+	}
+	if msg.Type != "hardware" || !msg.OK || msg.Hardware == nil {
+		return nil, errors.New("hardware indisponible")
+	}
+	return msg.Hardware, nil
 }
 
 // Smart interroge moenito-updater pour obtenir l'état SMART des disques (si smartctl est installé).

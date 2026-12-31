@@ -805,11 +805,14 @@ export function ServerDetailPage({
           const ins = agent.extensions.insights;
           const temps = ins.temps || [];
           const smart = ins.smart || [];
+          const gpus = ins.gpus || [];
+          const raid = ins.raid || [];
+          const zfs = ins.zfs || [];
           const topCPU = ins.top_cpu || [];
           const topMem = ins.top_mem || [];
           const services = ins.services || [];
 
-          const showTempBlock = securityConfig.insights_temps && (temps.length > 0 || smart.length > 0);
+          const showTempBlock = securityConfig.insights_temps && (temps.length > 0 || smart.length > 0 || gpus.length > 0 || raid.length > 0 || zfs.length > 0);
           const showProcBlock = securityConfig.insights_processes && (topCPU.length > 0 || topMem.length > 0);
           const showSvcBlock = securityConfig.insights_services && services.length > 0;
           if (!showTempBlock && !showProcBlock && !showSvcBlock) return null;
@@ -878,6 +881,72 @@ export function ServerDetailPage({
                                 {d.health}
                               </Badge>
                             </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {gpus.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <div className="text-xs font-medium text-zinc-500">GPU ({gpus.length})</div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {gpus.map((g, idx) => (
+                          <div
+                            key={`${g.name}-${idx}`}
+                            className="rounded-xl border border-zinc-200/70 dark:border-zinc-800 px-3.5 py-2.5 space-y-1.5 text-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold truncate" title={g.name}>{g.name}</span>
+                              <Badge tone="neutral">{g.vendor.toUpperCase()}</Badge>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-zinc-500">
+                              {g.util_pct !== undefined && <span>Charge: <strong className="text-zinc-800 dark:text-zinc-200">{g.util_pct.toFixed(0)}%</strong></span>}
+                              {g.mem_total_mb ? (
+                                <span>VRAM: <strong className="text-zinc-800 dark:text-zinc-200">{Math.round(g.mem_used_mb || 0)}/{Math.round(g.mem_total_mb)} Mo</strong></span>
+                              ) : null}
+                              {g.temp_c ? <span>{fmtTemp(g.temp_c, 0)}</span> : null}
+                              {g.power_w ? <span>{g.power_w.toFixed(0)} W</span> : null}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {(raid.length > 0 || zfs.length > 0) && (
+                    <div className="space-y-2 pt-1">
+                      <div className="text-xs font-medium text-zinc-500">Stockage RAID & ZFS</div>
+                      <div className="divide-y divide-zinc-200/70 dark:divide-zinc-800 rounded-xl border border-zinc-200/70 dark:border-zinc-800">
+                        {raid.map((r) => (
+                          <div key={r.device} className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-semibold">/dev/{r.device}</span>
+                              <span className="text-zinc-500 uppercase">{r.level}</span>
+                              {r.details && <span className="font-mono text-[11px] text-zinc-500">{r.details}</span>}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-zinc-500">{r.devices_active}/{r.devices_total} disques</span>
+                              {r.sync_pct !== undefined && r.sync_pct > 0 && (
+                                <Badge tone="warn">Sync {r.sync_pct.toFixed(1)}%</Badge>
+                              )}
+                              <Badge tone={r.state === 'active' ? 'ok' : r.state === 'resyncing' ? 'warn' : 'err'}>
+                                {r.state}
+                              </Badge>
+                            </div>
+                          </div>
+                        ))}
+                        {zfs.map((z) => (
+                          <div key={z.name} className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-semibold">ZFS · {z.name}</span>
+                              {z.used_pct !== undefined && z.used_pct > 0 && (
+                                <span className="font-mono text-zinc-500">{z.used_pct.toFixed(1)}% utilisé</span>
+                              )}
+                            </div>
+                            <Badge tone={z.state === 'ONLINE' ? 'ok' : z.state === 'DEGRADED' ? 'warn' : 'err'}>
+                              {z.state}
+                            </Badge>
                           </div>
                         ))}
                       </div>

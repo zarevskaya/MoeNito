@@ -44,6 +44,9 @@ type InsightsInfo struct {
 	Temps     []TempSensor  `json:"temps,omitempty"`
 	MaxTempC  float64       `json:"max_temp_c,omitempty"`
 	Smart     []SmartDisk   `json:"smart,omitempty"`
+	GPUs      []GPUStat     `json:"gpus,omitempty"`
+	RAID      []RAIDArray   `json:"raid,omitempty"`
+	ZFS       []ZFSPool     `json:"zfs,omitempty"`
 	TopCPU    []ProcStat    `json:"top_cpu,omitempty"`
 	TopMem    []ProcStat    `json:"top_mem,omitempty"`
 	Services  []ServiceStat `json:"services,omitempty"`
@@ -58,6 +61,8 @@ type InsightsCollector struct {
 	cachedAt    time.Time
 	smartCache  []SmartDisk
 	smartAt     time.Time
+	hwCache     *HardwareExtra
+	hwAt        time.Time
 	prevProcCPU map[int]uint64
 	prevSample  time.Time
 	pageSize    uint64
@@ -86,11 +91,16 @@ func (c *InsightsCollector) Collect(ctx context.Context) (json.RawMessage, error
 	}
 	needSmart := c.updater != nil && (c.smartAt.IsZero() || time.Since(c.smartAt) >= 5*time.Minute)
 	smartCached := c.smartCache
+	needHW := c.updater != nil && (c.hwAt.IsZero() || time.Since(c.hwAt) >= 30*time.Second)
+	hwCached := c.hwCache
 	c.mu.Unlock()
 
 	temps, maxTemp := collectTemperatures()
 	topCPU, topMem := c.collectTopProcesses()
 	services := collectCommonServices()
+	sysfsGPUs := collectSysfsGPUs(hostSysDir())
+	raidArrays := collectRAIDArrays()
+	zfsPools := collectProcZFSPools()
 
 	smart := smartCached
 	if needSmart {
@@ -103,10 +113,34 @@ func (c *InsightsCollector) Collect(ctx context.Context) (json.RawMessage, error
 		c.mu.Unlock()
 	}
 
-	// Inclut aussi les températures SMART dans maxTemp si plus élevées
+	hw := hwCached
+	if needHW {
+		if extra, err := c.updater.Hardware(ctx); err == nil {
+			hw = extra
+		}
+		c.mu.Lock()
+		c.hwCache = hw
+		c.hwAt = time.Now()
+		c.mu.Unlock()
+	}
+
+	gpus := sysfsGPUs
+	if hw != nil {
+		gpus = mergeGPUs(sysfsGPUs, hw.GPUs)
+		if len(hw.ZFS) > 0 {
+			zfsPools = hw.ZFS
+		}
+	}
+
+	// Inclut aussi les températures SMART et GPU dans maxTemp si plus élevées
 	for _, d := range smart {
 		if float64(d.TempC) > maxTemp {
 			maxTemp = float64(d.TempC)
+		}
+	}
+	for _, g := range gpus {
+		if g.TempC > maxTemp {
+			maxTemp = g.TempC
 		}
 	}
 
@@ -114,6 +148,9 @@ func (c *InsightsCollector) Collect(ctx context.Context) (json.RawMessage, error
 		Temps:     temps,
 		MaxTempC:  maxTemp,
 		Smart:     smart,
+		GPUs:      gpus,
+		RAID:      raidArrays,
+		ZFS:       zfsPools,
 		TopCPU:    topCPU,
 		TopMem:    topMem,
 		Services:  services,

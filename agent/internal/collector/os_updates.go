@@ -101,6 +101,21 @@ func detectOSUpdates() *OSUpdatesInfo {
 			return info
 		}
 	}
+
+	// 3) Détection multi-distros en lecture seule (dnf/yum, pacman, apk)
+	// Les détails exacts des paquets sont fournis par moenito-updater si installé.
+	if firstExisting("/host/root/usr/bin/dnf", "/usr/bin/dnf") != "" {
+		return &OSUpdatesInfo{Manager: "dnf", RebootRequired: reboot, CheckedAt: time.Now().Unix()}
+	}
+	if firstExisting("/host/root/usr/bin/yum", "/usr/bin/yum") != "" {
+		return &OSUpdatesInfo{Manager: "yum", RebootRequired: reboot, CheckedAt: time.Now().Unix()}
+	}
+	if firstExistingDir("/host/root/var/lib/pacman/local", "/var/lib/pacman/local") != "" {
+		return &OSUpdatesInfo{Manager: "pacman", RebootRequired: reboot, CheckedAt: time.Now().Unix()}
+	}
+	if firstExisting("/host/root/lib/apk/db/installed", "/lib/apk/db/installed") != "" {
+		return &OSUpdatesInfo{Manager: "apk", RebootRequired: reboot, CheckedAt: time.Now().Unix()}
+	}
 	return nil
 }
 

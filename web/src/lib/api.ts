@@ -184,10 +184,42 @@ export interface ServiceStat {
   active: boolean;
 }
 
+export interface GPUStat {
+  name: string;
+  vendor: 'nvidia' | 'amd' | 'intel' | 'other';
+  util_pct?: number;
+  mem_used_mb?: number;
+  mem_total_mb?: number;
+  temp_c?: number;
+  power_w?: number;
+}
+
+export interface RAIDArray {
+  device: string;
+  level: string;
+  state: 'active' | 'degraded' | 'resyncing' | 'inactive';
+  devices_active: number;
+  devices_total: number;
+  sync_pct?: number;
+  details?: string;
+}
+
+export interface ZFSPool {
+  name: string;
+  state: string;
+  size_bytes?: number;
+  alloc_bytes?: number;
+  free_bytes?: number;
+  used_pct?: number;
+}
+
 export interface InsightsInfo {
   temps?: TempSensor[];
   max_temp_c?: number;
   smart?: SmartDisk[];
+  gpus?: GPUStat[];
+  raid?: RAIDArray[];
+  zfs?: ZFSPool[];
   top_cpu?: ProcStat[];
   top_mem?: ProcStat[];
   services?: ServiceStat[];
