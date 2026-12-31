@@ -22,6 +22,7 @@ type RouterDeps struct {
 	OSUpdateH *OSUpdateHandler
 	LogsH     *LogsHandler
 	ProbeH    *ProbeHandler
+	MaintH    *MaintenanceHandler
 	SettingsH *SettingsHandler
 	WSAgentH  *WSAgentHandler
 	WebFS    fs.FS
@@ -112,6 +113,12 @@ func NewRouter(d RouterDeps) http.Handler {
 				priv.Put("/probes/{id}", d.ProbeH.Update)
 				priv.Delete("/probes/{id}", d.ProbeH.Delete)
 				priv.Post("/probes/{id}/check", d.ProbeH.CheckNow)
+			}
+			if d.MaintH != nil {
+				priv.Get("/maintenance", d.MaintH.List)
+				priv.Post("/maintenance", d.MaintH.Create)
+				priv.Put("/maintenance/{id}", d.MaintH.Update)
+				priv.Delete("/maintenance/{id}", d.MaintH.Delete)
 			}
 
 			priv.Get("/settings", d.SettingsH.Get)

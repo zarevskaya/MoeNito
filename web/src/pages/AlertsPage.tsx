@@ -17,6 +17,7 @@ import {
 import { api, type Agent, type AlertEvent, type AlertEventCounts, type AlertRule, type HTTPProbe } from '../lib/api';
 import { fmtAgo, fmtDateTime, fmtDuration } from '../lib/format';
 import { Badge, Button, Card, Input, Select } from '../components/ui/Primitives';
+import { MaintenanceWindowsCard } from '../components/MaintenanceWindowsCard';
 
 interface MetricDef {
   key: AlertRule['metric'];
@@ -1278,6 +1279,8 @@ export function AlertsPage({
           </>
         )}
       </Card>
+
+      <MaintenanceWindowsCard agents={agents} />
     </div>
   );
 }

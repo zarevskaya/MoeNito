@@ -411,12 +411,26 @@ export interface HTTPProbe {
 
 export interface NotificationChannel {
   id: string;
-  kind: 'log' | 'gotify' | 'ntfy' | 'discord' | 'telegram' | 'webhook';
+  kind: 'log' | 'gotify' | 'ntfy' | 'discord' | 'telegram' | 'webhook' | 'smtp';
   name: string;
   enabled: boolean;
   config_json: string;
   has_secret: boolean;
   events: string[];
+}
+
+export interface MaintenanceWindow {
+  id: string;
+  name: string;
+  agent_id?: string | null;
+  target_tag?: string;
+  days_of_week: string;
+  start_time: string;
+  end_time: string;
+  timezone: string;
+  enabled: boolean;
+  created_at: number;
+  updated_at: number;
 }
 
 export interface AuthStatus {
@@ -566,6 +580,31 @@ export const api = {
   ) => req<HTTPProbe>('PUT', `/api/v1/probes/${encodeURIComponent(id)}`, payload),
   deleteProbe: (id: string) => req<{ ok: boolean }>('DELETE', `/api/v1/probes/${encodeURIComponent(id)}`),
   checkProbeNow: (id: string) => req<HTTPProbe>('POST', `/api/v1/probes/${encodeURIComponent(id)}/check`),
+
+  listMaintenanceWindows: () => req<{ windows: MaintenanceWindow[] }>('GET', '/api/v1/maintenance'),
+  createMaintenanceWindow: (payload: {
+    name: string;
+    agent_id?: string | null;
+    target_tag?: string;
+    days_of_week: string;
+    start_time: string;
+    end_time: string;
+    timezone?: string;
+  }) => req<MaintenanceWindow>('POST', '/api/v1/maintenance', payload),
+  updateMaintenanceWindow: (
+    id: string,
+    payload: {
+      name: string;
+      agent_id?: string | null;
+      target_tag?: string;
+      days_of_week: string;
+      start_time: string;
+      end_time: string;
+      timezone?: string;
+      enabled?: boolean;
+    },
+  ) => req<MaintenanceWindow>('PUT', `/api/v1/maintenance/${encodeURIComponent(id)}`, payload),
+  deleteMaintenanceWindow: (id: string) => req<{ ok: boolean }>('DELETE', `/api/v1/maintenance/${encodeURIComponent(id)}`),
 
   getSettings: () => req<{ settings: Record<string, unknown>; channels: NotificationChannel[]; retention: { raw_hours: number; '5m_days': number; '1h_days': number } }>('GET', '/api/v1/settings'),
   updateSettings: (patch: Record<string, unknown>) => req<{ ok: boolean }>('PUT', '/api/v1/settings', patch),

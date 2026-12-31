@@ -17,10 +17,11 @@ import (
 )
 
 type AlertService struct {
-	repo   *repository.AlertRepo
-	agents *repository.AgentRepo
-	probes *repository.ProbeRepo
-	bus    *EventBus
+	repo        *repository.AlertRepo
+	agents      *repository.AgentRepo
+	probes      *repository.ProbeRepo
+	maintenance *MaintenanceService
+	bus         *EventBus
 
 	mu          sync.Mutex
 	breachSince map[string]int64 // "ruleID:agentID" ou "probe:ruleID:probeID" -> unix ts
@@ -39,6 +40,10 @@ func NewAlertService(repo *repository.AlertRepo, agents *repository.AgentRepo, b
 
 func (s *AlertService) SetProbes(probes *repository.ProbeRepo) {
 	s.probes = probes
+}
+
+func (s *AlertService) SetMaintenance(m *MaintenanceService) {
+	s.maintenance = m
 }
 
 func isProbeMetric(metric string) bool {
@@ -409,6 +414,9 @@ func (s *AlertService) EvaluateMetrics(ctx context.Context, ag domain.Agent, sys
 			excl = ac.Exclusions
 		}
 	}
+	if s.maintenance != nil && s.maintenance.IsAgentInMaintenance(ctx, ag.ID, tags, now) {
+		return
+	}
 	rules, err := s.ListRules(ctx)
 	if err != nil {
 		return
@@ -454,6 +462,9 @@ func (s *AlertService) CheckOfflineRules(ctx context.Context) {
 		}
 		for _, ag := range agents {
 			if ag.Status == "pending" || ag.MaintenanceUntil > now {
+				continue
+			}
+			if s.maintenance != nil && s.maintenance.IsAgentInMaintenance(ctx, ag.ID, ag.Tags, now) {
 				continue
 			}
 			if !ruleMatchesAgent(ru, ag.ID, ag.Tags) {

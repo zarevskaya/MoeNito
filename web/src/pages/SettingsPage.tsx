@@ -189,6 +189,12 @@ export function SettingsPage({
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [chatId, setChatId] = useState('');
+  const [smtpHost, setSmtpHost] = useState('');
+  const [smtpPort, setSmtpPort] = useState(587);
+  const [smtpUser, setSmtpUser] = useState('');
+  const [smtpFrom, setSmtpFrom] = useState('');
+  const [smtpTo, setSmtpTo] = useState('');
+  const [smtpTls, setSmtpTls] = useState<'starttls' | 'tls' | 'none'>('starttls');
   const [secret, setSecret] = useState('');
   const [priority, setPriority] = useState(6);
   const [minSeverity, setMinSeverity] = useState('');
@@ -233,6 +239,12 @@ export function SettingsPage({
     setName('');
     setUrl('');
     setChatId('');
+    setSmtpHost('');
+    setSmtpPort(587);
+    setSmtpUser('');
+    setSmtpFrom('');
+    setSmtpTo('');
+    setSmtpTls('starttls');
     setSecret('');
     setPriority(6);
     setEvents(['alert.triggered', 'alert.resolved', 'agent.offline', 'agent.online']);
@@ -254,6 +266,17 @@ export function SettingsPage({
     setName(c.name);
     setUrl(cfg.url);
     setChatId(cfg.chat_id);
+    try {
+      const rawCfg = JSON.parse(c.config_json || '{}');
+      setSmtpHost(rawCfg.smtp_host || '');
+      setSmtpPort(Number(rawCfg.smtp_port) || 587);
+      setSmtpUser(rawCfg.smtp_user || '');
+      setSmtpFrom(rawCfg.smtp_from || '');
+      setSmtpTo(rawCfg.smtp_to || '');
+      setSmtpTls(rawCfg.smtp_tls || 'starttls');
+    } catch {
+      setSmtpHost('');
+    }
     setPriority(cfg.priority);
     setMinSeverity(cfg.min_severity);
     setSecret('');
@@ -293,8 +316,12 @@ export function SettingsPage({
     e.preventDefault();
     setFeedback(null);
     if (!name.trim()) return;
-    if (kind !== 'log' && kind !== 'telegram' && !url.trim()) {
+    if (kind !== 'log' && kind !== 'telegram' && kind !== 'smtp' && !url.trim()) {
       setFeedback({ type: 'err', text: 'Veuillez indiquer l’URL du serveur.' });
+      return;
+    }
+    if (kind === 'smtp' && (!smtpHost.trim() || !smtpFrom.trim() || !smtpTo.trim())) {
+      setFeedback({ type: 'err', text: 'Hôte SMTP, expéditeur et destinataire sont requis.' });
       return;
     }
     if (kind === 'telegram' && !chatId.trim()) {
@@ -320,7 +347,18 @@ export function SettingsPage({
         name: name.trim(),
         enabled: true,
         config_json: JSON.stringify({
-          ...(kind === 'telegram' ? { chat_id: chatId.trim() } : { url: url.trim() }),
+          ...(kind === 'telegram'
+            ? { chat_id: chatId.trim() }
+            : kind === 'smtp'
+              ? {
+                  smtp_host: smtpHost.trim(),
+                  smtp_port: smtpPort,
+                  smtp_user: smtpUser.trim(),
+                  smtp_from: smtpFrom.trim(),
+                  smtp_to: smtpTo.trim(),
+                  smtp_tls: smtpTls,
+                }
+              : { url: url.trim() }),
           ...(kind === 'gotify' ? { priority } : {}),
           ...(minSeverity ? { min_severity: minSeverity } : {}),
         }),
@@ -943,6 +981,7 @@ export function SettingsPage({
                     <option value="ntfy">ntfy</option>
                     <option value="discord">Discord (Webhook)</option>
                     <option value="telegram">Telegram (Bot)</option>
+                    <option value="smtp">Email (SMTP)</option>
                     <option value="webhook">Webhook JSON</option>
                     <option value="log">Log interne</option>
                   </Select>
@@ -960,6 +999,39 @@ export function SettingsPage({
                       <label className="block text-xs font-medium text-zinc-500 mb-1">Chat ID Telegram</label>
                       <Input placeholder="Ex. 123456789 ou -1001234567890" value={chatId} onChange={(e) => setChatId(e.target.value)} required />
                     </div>
+                  ) : kind === 'smtp' ? (
+                    <>
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-medium text-zinc-500 mb-1">Serveur SMTP</label>
+                        <Input placeholder="smtp.exemple.fr" value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} required />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-500 mb-1">Port</label>
+                        <Input type="number" min={1} max={65535} value={smtpPort} onChange={(e) => setSmtpPort(Number(e.target.value) || 587)} required />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-500 mb-1">Chiffrement</label>
+                        <Select value={smtpTls} onChange={(e) => setSmtpTls(e.target.value as 'starttls' | 'tls' | 'none')}>
+                          <option value="starttls">STARTTLS (587)</option>
+                          <option value="tls">TLS implicite (465)</option>
+                          <option value="none">Aucun (relais local)</option>
+                        </Select>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-medium text-zinc-500 mb-1">Utilisateur SMTP (optionnel)</label>
+                        <Input placeholder="alertes@exemple.fr" value={smtpUser} onChange={(e) => setSmtpUser(e.target.value)} />
+                      </div>
+                      <div className="sm:col-span-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-zinc-500 mb-1">Expéditeur (From)</label>
+                          <Input placeholder="MoeNito <alertes@exemple.fr>" value={smtpFrom} onChange={(e) => setSmtpFrom(e.target.value)} required />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-zinc-500 mb-1">Destinataire(s) (séparés par virgule)</label>
+                          <Input placeholder="admin@exemple.fr" value={smtpTo} onChange={(e) => setSmtpTo(e.target.value)} required />
+                        </div>
+                      </div>
+                    </>
                   ) : (
                     <div className={kind === 'gotify' ? 'sm:col-span-2' : 'sm:col-span-3'}>
                       <label className="block text-xs font-medium text-zinc-500 mb-1">
@@ -988,7 +1060,9 @@ export function SettingsPage({
                           ? 'Jeton d’application Gotify'
                           : kind === 'telegram'
                             ? 'Jeton de bot Telegram'
-                            : 'Jeton Bearer (optionnel)'}
+                            : kind === 'smtp'
+                              ? 'Mot de passe SMTP (chiffré AES-256)'
+                              : 'Jeton Bearer (optionnel)'}
                       </label>
                       <Input
                         type="password"

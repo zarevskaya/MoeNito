@@ -151,3 +151,17 @@ type HTTPProbeCheck struct {
 	Error      string `json:"error,omitempty"`
 	CheckedAt  int64  `json:"checked_at"`
 }
+
+type MaintenanceWindow struct {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	AgentID    *string `json:"agent_id,omitempty"`
+	TargetTag  string  `json:"target_tag,omitempty"`
+	DaysOfWeek string  `json:"days_of_week"`
+	StartTime  string  `json:"start_time"`
+	EndTime    string  `json:"end_time"`
+	Timezone   string  `json:"timezone"`
+	Enabled    bool    `json:"enabled"`
+	CreatedAt  int64   `json:"created_at"`
+	UpdatedAt  int64   `json:"updated_at"`
+}

@@ -27,10 +27,16 @@ import (
 
 // ChannelConfig représente les options stockées dans config_json.
 type ChannelConfig struct {
-	URL         string `json:"url"`
+	URL         string `json:"url,omitempty"`
 	Priority    int    `json:"priority,omitempty"`
 	ChatID      string `json:"chat_id,omitempty"`
 	MinSeverity string `json:"min_severity,omitempty"` // "" | "warning" | "critical"
+	SMTPHost    string `json:"smtp_host,omitempty"`
+	SMTPPort    int    `json:"smtp_port,omitempty"`
+	SMTPUser    string `json:"smtp_user,omitempty"`
+	SMTPFrom    string `json:"smtp_from,omitempty"`
+	SMTPTo      string `json:"smtp_to,omitempty"`
+	SMTPTLS     string `json:"smtp_tls,omitempty"` // "starttls" | "tls" | "none"
 }
 
 func severityRank(s string) int {
@@ -436,6 +442,9 @@ func (d *ChannelDispatcher) sendOne(ctx context.Context, ch domain.NotificationC
 			req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(secret))
 		}
 		return d.doReq(req, "Webhook")
+
+	case "smtp":
+		return sendSMTPMail(cfg, secret, ev)
 
 	case "log":
 		d.log.Info("test log channel", "title", ev.Title, "message", ev.Message)

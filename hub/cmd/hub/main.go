@@ -66,6 +66,7 @@ func main() {
 	osJobRepo := repository.NewOSJobRepo(sqlDB)
 	connEventRepo := repository.NewConnEventRepo(sqlDB)
 	probeRepo := repository.NewProbeRepo(sqlDB)
+	maintRepo := repository.NewMaintenanceRepo(sqlDB)
 	settingsRepo := repository.NewSettingsRepo(sqlDB)
 	if readDB != nil {
 		userRepo.SetReadDB(readDB)
@@ -75,6 +76,7 @@ func main() {
 		alertRepo.SetReadDB(readDB)
 		connEventRepo.SetReadDB(readDB)
 		probeRepo.SetReadDB(readDB)
+		maintRepo.SetReadDB(readDB)
 		settingsRepo.SetReadDB(readDB)
 	}
 
@@ -108,8 +110,10 @@ func main() {
 	if err := osUpdateSvc.MarkOrphanJobsInterrupted(context.Background()); err != nil {
 		logger.Warn("failed to mark orphan os jobs interrupted at startup", "error", err)
 	}
+	maintSvc := service.NewMaintenanceService(maintRepo)
 	alertSvc := service.NewAlertService(alertRepo, agentRepo, bus)
 	alertSvc.SetProbes(probeRepo)
+	alertSvc.SetMaintenance(maintSvc)
 	probeSvc := service.NewProbeService(probeRepo, bus, logger)
 	probeSvc.SetAlerts(alertSvc)
 	probeSvc.SetCipher(notifCipher)
@@ -140,6 +144,7 @@ func main() {
 		OSUpdateH: handler.NewOSUpdateHandler(osUpdateSvc),
 		LogsH:     handler.NewLogsHandler(logsSvc),
 		ProbeH:    handler.NewProbeHandler(probeSvc),
+		MaintH:    handler.NewMaintenanceHandler(maintSvc),
 		SettingsH: settingsH,
 		WSAgentH:  wsAgentH,
 		WebFS:     webFS,

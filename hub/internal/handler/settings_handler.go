@@ -380,7 +380,7 @@ func (h *SettingsHandler) ImportConfig(w http.ResponseWriter, r *http.Request) {
 	channelsNeedSecret := 0
 	for _, ch := range payload.Channels {
 		switch ch.Kind {
-		case "log", "gotify", "ntfy", "discord", "telegram", "webhook":
+		case "log", "gotify", "ntfy", "discord", "telegram", "webhook", "smtp":
 		default:
 			channelsSkipped++
 			continue
@@ -409,6 +409,11 @@ func (h *SettingsHandler) ImportConfig(w http.ResponseWriter, r *http.Request) {
 						channelsSkipped++
 						continue
 					}
+				}
+			} else if ch.Kind == "smtp" {
+				if _, err := notifiers.ValidateSMTPConfig(chCfg); err != nil {
+					channelsSkipped++
+					continue
 				}
 			} else if err := notifiers.ValidateChannelURL(chCfg.URL); err != nil {
 				channelsSkipped++
@@ -549,7 +554,7 @@ func (h *SettingsHandler) SaveChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch body.Kind {
-	case "log", "gotify", "ntfy", "discord", "telegram", "webhook":
+	case "log", "gotify", "ntfy", "discord", "telegram", "webhook", "smtp":
 	default:
 		writeErr(w, http.StatusBadRequest, "Type de canal non supporté")
 		return
@@ -591,6 +596,11 @@ func (h *SettingsHandler) SaveChannel(w http.ResponseWriter, r *http.Request) {
 					writeErr(w, http.StatusBadRequest, err.Error())
 					return
 				}
+			}
+		} else if body.Kind == "smtp" {
+			if _, err := notifiers.ValidateSMTPConfig(chCfg); err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
 			}
 		} else if err := notifiers.ValidateChannelURL(chCfg.URL); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
