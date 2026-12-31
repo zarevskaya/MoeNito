@@ -15,6 +15,20 @@ Conçue pour un usage personnel ou homelab (**un seul compte administrateur**), 
 
 ---
 
+## Aperçu
+
+<p align="center">
+  <img src="screenshots/1.png" alt="Aperçu MoeNito 1" width="100%">
+</p>
+<p align="center">
+  <img src="screenshots/2.png" alt="Aperçu MoeNito 2" width="100%">
+</p>
+<p align="center">
+  <img src="screenshots/3.png" alt="Aperçu MoeNito 3" width="100%">
+</p>
+
+---
+
 ## Ce que MoeNito permet de suivre
 
 - **Ressources en temps réel & historique** : CPU, mémoire RAM, disques, débit réseau, charge système, disponibilité **7j / 30j** et temps d’activité (graphiques sur 1h, 24h, 7j et 30j).
