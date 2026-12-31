@@ -10,22 +10,26 @@ import (
 	chimw "github.com/go-chi/chi/v5/middleware"
 
 	"moenito/hub/internal/config"
+	"moenito/hub/internal/repository"
 	"moenito/hub/internal/service"
 )
 
 type RouterDeps struct {
-	Cfg      *config.Config
-	AuthSvc  *service.AuthService
-	AuthH    *AuthHandler
-	AgentH    *AgentHandler
-	AlertH    *AlertHandler
-	OSUpdateH *OSUpdateHandler
-	LogsH     *LogsHandler
-	ProbeH    *ProbeHandler
-	MaintH    *MaintenanceHandler
-	SettingsH *SettingsHandler
-	WSAgentH  *WSAgentHandler
-	WebFS    fs.FS
+	Cfg          *config.Config
+	AuthSvc      *service.AuthService
+	APITokenRepo *repository.APITokenRepo
+	AuthH        *AuthHandler
+	AgentH       *AgentHandler
+	AlertH       *AlertHandler
+	OSUpdateH    *OSUpdateHandler
+	LogsH        *LogsHandler
+	ProbeH       *ProbeHandler
+	MaintH       *MaintenanceHandler
+	IntegrationH *IntegrationHandler
+	StatusPageH  *StatusPageHandler
+	SettingsH    *SettingsHandler
+	WSAgentH     *WSAgentHandler
+	WebFS        fs.FS
 }
 
 func NewRouter(d RouterDeps) http.Handler {
@@ -51,6 +55,11 @@ func NewRouter(d RouterDeps) http.Handler {
 	// Endpoint WebSocket dédié aux agents (authentifié par token dans le handshake hello)
 	r.Get("/ws/agent", d.WSAgentH.Handle)
 
+	// Endpoint Prometheus /metrics (protégé par session admin ou token API lecture seule scope "metrics")
+	if d.IntegrationH != nil {
+		r.With(requireAuthOrReadOnlyToken(d.AuthSvc, d.APITokenRepo, "metrics")).Get("/metrics", d.IntegrationH.PrometheusMetrics)
+	}
+
 	// API REST v1
 	r.Route("/api/v1", func(api chi.Router) {
 		api.Use(csrfCheck(d.Cfg))
@@ -62,7 +71,19 @@ func NewRouter(d RouterDeps) http.Handler {
 			pub.Post("/auth/setup", d.AuthH.Setup)
 			pub.Post("/auth/login", d.AuthH.Login)
 			pub.Post("/auth/logout", d.AuthH.Logout)
+			if d.StatusPageH != nil {
+				pub.Get("/public/status", d.StatusPageH.PublicStatus)
+			}
 		})
+
+		// Routes lecture seule (session admin ou token API scope "read") pour widgets Homepage/Dashy
+		if d.IntegrationH != nil {
+			api.Group(func(ro chi.Router) {
+				ro.Use(requireAuthOrReadOnlyToken(d.AuthSvc, d.APITokenRepo, "read"))
+				ro.Use(chimw.Compress(5))
+				ro.Get("/readonly/summary", d.IntegrationH.ReadOnlySummary)
+			})
+		}
 
 		// Routes protégées sans compression (SSE temps réel & backup binaire SQLite)
 		api.Group(func(privRaw chi.Router) {
@@ -119,6 +140,15 @@ func NewRouter(d RouterDeps) http.Handler {
 				priv.Post("/maintenance", d.MaintH.Create)
 				priv.Put("/maintenance/{id}", d.MaintH.Update)
 				priv.Delete("/maintenance/{id}", d.MaintH.Delete)
+			}
+			if d.IntegrationH != nil {
+				priv.Get("/tokens", d.IntegrationH.ListTokens)
+				priv.Post("/tokens", d.IntegrationH.CreateToken)
+				priv.Delete("/tokens/{id}", d.IntegrationH.DeleteToken)
+			}
+			if d.StatusPageH != nil {
+				priv.Get("/status-page/config", d.StatusPageH.GetConfig)
+				priv.Put("/status-page/config", d.StatusPageH.UpdateConfig)
 			}
 
 			priv.Get("/settings", d.SettingsH.Get)

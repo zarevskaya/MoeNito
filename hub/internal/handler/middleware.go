@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"moenito/hub/internal/config"
+	"moenito/hub/internal/repository"
 	"moenito/hub/internal/service"
 )
 
@@ -145,6 +146,39 @@ func requireAuth(auth *service.AuthService) func(http.Handler) http.Handler {
 			}
 			ctx := context.WithValue(r.Context(), userCtxKey, u)
 			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+// requireAuthOrReadOnlyToken autorise soit une session admin, soit un token API lecture seule (GET/HEAD uniquement) avec le scope requis.
+func requireAuthOrReadOnlyToken(auth *service.AuthService, tokens *repository.APITokenRepo, requiredScope string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if auth != nil {
+				if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
+					if u, err := auth.Authenticate(r.Context(), c.Value); err == nil && u != nil {
+						ctx := context.WithValue(r.Context(), userCtxKey, u)
+						next.ServeHTTP(w, r.WithContext(ctx))
+						return
+					}
+				}
+			}
+			if (r.Method == http.MethodGet || r.Method == http.MethodHead) && tokens != nil {
+				raw := ""
+				if ah := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(ah), "bearer ") {
+					raw = strings.TrimSpace(ah[7:])
+				} else if xk := strings.TrimSpace(r.Header.Get("X-API-Key")); xk != "" {
+					raw = xk
+				}
+				if raw != "" {
+					if tok, err := tokens.FindByRawToken(r.Context(), raw); err == nil && tok != nil && repository.TokenHasScope(tok.Scopes, requiredScope) {
+						go tokens.TouchLastUsed(context.Background(), tok.ID, time.Now().Unix())
+						next.ServeHTTP(w, r)
+						return
+					}
+				}
+			}
+			writeErr(w, http.StatusUnauthorized, "Authentification ou token API lecture seule requis")
 		})
 	}
 }

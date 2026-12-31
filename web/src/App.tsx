@@ -25,6 +25,7 @@ const LogsPage = lazy(() => import('./pages/LogsPage').then((m) => ({ default: m
 const AlertsPage = lazy(() => import('./pages/AlertsPage').then((m) => ({ default: m.AlertsPage })));
 const ProbesPage = lazy(() => import('./pages/ProbesPage').then((m) => ({ default: m.ProbesPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const StatusPage = lazy(() => import('./pages/StatusPage').then((m) => ({ default: m.StatusPage })));
 
 export function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
@@ -446,6 +447,14 @@ export function App() {
       setRebootingAgent({ id: ag.id, name: ag.name, sawOffline: false });
     }
   }, [rebootConfirm, startOSAction]);
+
+  if (typeof window !== 'undefined' && window.location.pathname === '/status') {
+    return (
+      <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-sm text-zinc-500">Chargement…</div>}>
+        <StatusPage />
+      </Suspense>
+    );
+  }
 
   if (!auth) {
     return (

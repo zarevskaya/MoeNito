@@ -67,6 +67,7 @@ func main() {
 	connEventRepo := repository.NewConnEventRepo(sqlDB)
 	probeRepo := repository.NewProbeRepo(sqlDB)
 	maintRepo := repository.NewMaintenanceRepo(sqlDB)
+	apiTokenRepo := repository.NewAPITokenRepo(sqlDB)
 	settingsRepo := repository.NewSettingsRepo(sqlDB)
 	if readDB != nil {
 		userRepo.SetReadDB(readDB)
@@ -77,6 +78,7 @@ func main() {
 		connEventRepo.SetReadDB(readDB)
 		probeRepo.SetReadDB(readDB)
 		maintRepo.SetReadDB(readDB)
+		apiTokenRepo.SetReadDB(readDB)
 		settingsRepo.SetReadDB(readDB)
 	}
 
@@ -136,18 +138,21 @@ func main() {
 	settingsH.SetOnAgentsImported(wsAgentH.ResetRateLimiter)
 
 	router := handler.NewRouter(handler.RouterDeps{
-		Cfg:       cfg,
-		AuthSvc:   authSvc,
-		AuthH:     handler.NewAuthHandler(authSvc, cfg, version),
-		AgentH:    handler.NewAgentHandler(agentSvc, cfg, version),
-		AlertH:    handler.NewAlertHandler(alertSvc),
-		OSUpdateH: handler.NewOSUpdateHandler(osUpdateSvc),
-		LogsH:     handler.NewLogsHandler(logsSvc),
-		ProbeH:    handler.NewProbeHandler(probeSvc),
-		MaintH:    handler.NewMaintenanceHandler(maintSvc),
-		SettingsH: settingsH,
-		WSAgentH:  wsAgentH,
-		WebFS:     webFS,
+		Cfg:          cfg,
+		AuthSvc:      authSvc,
+		APITokenRepo: apiTokenRepo,
+		AuthH:        handler.NewAuthHandler(authSvc, cfg, version),
+		AgentH:       handler.NewAgentHandler(agentSvc, cfg, version),
+		AlertH:       handler.NewAlertHandler(alertSvc),
+		OSUpdateH:    handler.NewOSUpdateHandler(osUpdateSvc),
+		LogsH:        handler.NewLogsHandler(logsSvc),
+		ProbeH:       handler.NewProbeHandler(probeSvc),
+		MaintH:       handler.NewMaintenanceHandler(maintSvc),
+		IntegrationH: handler.NewIntegrationHandler(apiTokenRepo, agentSvc, probeSvc, alertSvc, settingsRepo),
+		StatusPageH:  handler.NewStatusPageHandler(settingsRepo, agentSvc, probeSvc),
+		SettingsH:    settingsH,
+		WSAgentH:     wsAgentH,
+		WebFS:        webFS,
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

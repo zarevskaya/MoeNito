@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { AccountTab } from '../components/settings/AccountTab';
 import { SystemBackupTab } from '../components/settings/SystemBackupTab';
+import { IntegrationsTab } from '../components/settings/IntegrationsTab';
 import {
   api,
   type NotificationChannel,
@@ -41,7 +42,7 @@ import {
 } from '../lib/api';
 import { Badge, Button, Card, Input, Select } from '../components/ui/Primitives';
 
-type SettingsTab = 'general' | 'notifications' | 'account' | 'system';
+type SettingsTab = 'general' | 'notifications' | 'integrations' | 'account' | 'system';
 
 const EVENT_OPTIONS = [
   { key: 'alert.triggered', label: 'Alerte déclenchée', desc: 'Seuils serveurs (CPU, RAM, Disque, Docker…) et sondes HTTP/SSL (coupure, latence, certificat)' },
@@ -433,6 +434,7 @@ export function SettingsPage({
   const tabs: { key: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { key: 'general', label: 'Général & Modules', icon: Sliders },
     { key: 'notifications', label: 'Notifications', icon: Bell },
+    { key: 'integrations', label: 'Statut & API', icon: KeyRound },
     { key: 'account', label: 'Compte & 2FA', icon: Lock },
     { key: 'system', label: 'Stockage & Backup', icon: Database },
   ];
@@ -1245,6 +1247,8 @@ export function SettingsPage({
           )}
         </Card>
       )}
+
+      {tab === 'integrations' && <IntegrationsTab />}
 
       {/* ONGLET 3 : COMPTE & 2FA */}
       {tab === 'account' && (

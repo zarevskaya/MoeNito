@@ -433,6 +433,48 @@ export interface MaintenanceWindow {
   updated_at: number;
 }
 
+export interface APIToken {
+  id: string;
+  name: string;
+  token_prefix: string;
+  scopes: string;
+  last_used_at: number;
+  created_at: number;
+}
+
+export interface StatusPageConfig {
+  enabled: boolean;
+  title: string;
+  description: string;
+  agent_ids: string[];
+  probe_ids: string[];
+}
+
+export interface PublicStatusResponse {
+  title: string;
+  description: string;
+  overall: 'operational' | 'degraded';
+  agents: {
+    id: string;
+    name: string;
+    status: 'pending' | 'online' | 'offline';
+    uptime_7d?: number;
+    uptime_30d?: number;
+    last_seen_at: number;
+  }[];
+  probes: {
+    id: string;
+    name: string;
+    kind: string;
+    status: 'pending' | 'up' | 'down';
+    last_latency_ms: number;
+    uptime_24h?: number;
+    last_checked_at: number;
+    recent_checks?: { up: boolean; latency_ms: number; checked_at: number }[];
+  }[];
+  generated_at: number;
+}
+
 export interface AuthStatus {
   needs_setup: boolean;
   setup_code_required?: boolean;
@@ -605,6 +647,15 @@ export const api = {
     },
   ) => req<MaintenanceWindow>('PUT', `/api/v1/maintenance/${encodeURIComponent(id)}`, payload),
   deleteMaintenanceWindow: (id: string) => req<{ ok: boolean }>('DELETE', `/api/v1/maintenance/${encodeURIComponent(id)}`),
+
+  listTokens: () => req<{ tokens: APIToken[] }>('GET', '/api/v1/tokens'),
+  createToken: (name: string, scopes: string) =>
+    req<{ token: string; record: APIToken }>('POST', '/api/v1/tokens', { name, scopes }),
+  deleteToken: (id: string) => req<{ ok: boolean }>('DELETE', `/api/v1/tokens/${encodeURIComponent(id)}`),
+
+  getStatusPageConfig: () => req<StatusPageConfig>('GET', '/api/v1/status-page/config'),
+  updateStatusPageConfig: (cfg: StatusPageConfig) => req<StatusPageConfig>('PUT', '/api/v1/status-page/config', cfg),
+  getPublicStatus: () => req<PublicStatusResponse>('GET', '/api/v1/public/status'),
 
   getSettings: () => req<{ settings: Record<string, unknown>; channels: NotificationChannel[]; retention: { raw_hours: number; '5m_days': number; '1h_days': number } }>('GET', '/api/v1/settings'),
   updateSettings: (patch: Record<string, unknown>) => req<{ ok: boolean }>('PUT', '/api/v1/settings', patch),
