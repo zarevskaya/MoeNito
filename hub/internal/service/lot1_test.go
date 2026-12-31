@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,10 +35,14 @@ func TestProbeHTTPKeywordAndEncryptedHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var authMu sync.Mutex
 	var gotAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth = r.Header.Get("Authorization")
-		if gotAuth != "Bearer super-secret-token" {
+		h := r.Header.Get("Authorization")
+		authMu.Lock()
+		gotAuth = h
+		authMu.Unlock()
+		if h != "Bearer super-secret-token" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -49,6 +54,7 @@ func TestProbeHTTPKeywordAndEncryptedHeaders(t *testing.T) {
 	repo := repository.NewProbeRepo(sqlDB)
 	svc := NewProbeService(repo, nil, nil)
 	svc.SetCipher(cipher)
+	defer svc.Wait()
 
 	// 1. Rejet sécurité : injection CRLF dans un en-tête
 	_, err = svc.CreateWithOptions(ctx, ProbeInput{
@@ -93,8 +99,11 @@ func TestProbeHTTPKeywordAndEncryptedHeaders(t *testing.T) {
 	}
 
 	up, err := svc.CheckOne(ctx, *p)
+	authMu.Lock()
+	curAuth := gotAuth
+	authMu.Unlock()
 	if err != nil || !up {
-		t.Fatalf("expected HTTP probe with auth + keyword to succeed: up=%v err=%v auth=%q", up, err, gotAuth)
+		t.Fatalf("expected HTTP probe with auth + keyword to succeed: up=%v err=%v auth=%q", up, err, curAuth)
 	}
 
 	// 4. Mot-clé absent => échec
@@ -136,6 +145,7 @@ func TestProbeTCPAndDNSValidation(t *testing.T) {
 
 	repo := repository.NewProbeRepo(sqlDB)
 	svc := NewProbeService(repo, nil, nil)
+	defer svc.Wait()
 
 	// TCP valide
 	p, err := svc.CreateWithOptions(ctx, ProbeInput{

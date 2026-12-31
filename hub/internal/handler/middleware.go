@@ -172,7 +172,10 @@ func requireAuthOrReadOnlyToken(auth *service.AuthService, tokens *repository.AP
 				}
 				if raw != "" {
 					if tok, err := tokens.FindByRawToken(r.Context(), raw); err == nil && tok != nil && repository.TokenHasScope(tok.Scopes, requiredScope) {
-						go tokens.TouchLastUsed(context.Background(), tok.ID, time.Now().Unix())
+						now := time.Now().Unix()
+						if now-tok.LastUsedAt >= 60 {
+							tokens.TouchLastUsed(r.Context(), tok.ID, now)
+						}
 						next.ServeHTTP(w, r)
 						return
 					}

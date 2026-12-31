@@ -47,6 +47,12 @@ type ProbeService struct {
 
 	mu          sync.Mutex
 	tlsWarnedAt map[string]int64 // probeID -> unix ts du dernier avertissement SSL
+	bgWG        sync.WaitGroup
+}
+
+// Wait attend la fin des vérifications initiales lancées en arrière-plan (utile pour l'arrêt propre et les tests).
+func (s *ProbeService) Wait() {
+	s.bgWG.Wait()
 }
 
 func (s *ProbeService) SetAlerts(a *AlertService) {
@@ -314,7 +320,9 @@ func (s *ProbeService) CreateWithOptions(ctx context.Context, in ProbeInput) (*d
 		return nil, err
 	}
 	// Exécute un premier check immédiat en arrière-plan pour un retour instantané
+	s.bgWG.Add(1)
 	go func(probe domain.HTTPProbe) {
+		defer s.bgWG.Done()
 		cctx, cancel := context.WithTimeout(context.Background(), time.Duration(probe.TimeoutSec+5)*time.Second)
 		defer cancel()
 		_, _ = s.CheckOne(cctx, probe)

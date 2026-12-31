@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -55,7 +56,13 @@ func TestOIDCAuthorizationFlowAndSecurity(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var tokMu sync.Mutex
 	var nextToken string
+	setToken := func(tok string) {
+		tokMu.Lock()
+		nextToken = tok
+		tokMu.Unlock()
+	}
 	var idpURL string
 	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -79,7 +86,10 @@ func TestOIDCAuthorizationFlowAndSecurity(t *testing.T) {
 				}},
 			})
 		case "/token":
-			_ = json.NewEncoder(w).Encode(map[string]string{"id_token": nextToken})
+			tokMu.Lock()
+			tok := nextToken
+			tokMu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]string{"id_token": tok})
 		default:
 			http.NotFound(w, r)
 		}
@@ -128,11 +138,11 @@ func TestOIDCAuthorizationFlowAndSecurity(t *testing.T) {
 
 	// 1. Cas nominal valide => succès
 	state, nonce := begin()
-	nextToken = signTestRS256(t, priv, "RS256", "k1", map[string]any{
+	setToken(signTestRS256(t, priv, "RS256", "k1", map[string]any{
 		"iss": idpURL, "sub": "user-1", "aud": "moenito-client",
 		"exp": time.Now().Add(5 * time.Minute).Unix(), "nonce": nonce,
 		"email": "admin@example.com", "email_verified": true,
-	})
+	}))
 	who, err := svc.CompleteLogin(ctx, state, "code-ok")
 	if err != nil || who != "admin@example.com" {
 		t.Fatalf("expected valid OIDC login, got who=%q err=%v", who, err)
@@ -145,44 +155,44 @@ func TestOIDCAuthorizationFlowAndSecurity(t *testing.T) {
 
 	// 3. Email non autorisé => refusé
 	state, nonce = begin()
-	nextToken = signTestRS256(t, priv, "RS256", "k1", map[string]any{
+	setToken(signTestRS256(t, priv, "RS256", "k1", map[string]any{
 		"iss": idpURL, "sub": "user-2", "aud": "moenito-client",
 		"exp": time.Now().Add(5 * time.Minute).Unix(), "nonce": nonce,
 		"email": "intruder@example.com", "email_verified": true,
-	})
+	}))
 	if _, err := svc.CompleteLogin(ctx, state, "code-bad-user"); err == nil {
 		t.Fatal("expected unauthorized email to be rejected")
 	}
 
 	// 4. alg=none => refusé
 	state, nonce = begin()
-	nextToken = signTestRS256(t, priv, "none", "k1", map[string]any{
+	setToken(signTestRS256(t, priv, "none", "k1", map[string]any{
 		"iss": idpURL, "sub": "user-1", "aud": "moenito-client",
 		"exp": time.Now().Add(5 * time.Minute).Unix(), "nonce": nonce,
 		"email": "admin@example.com", "email_verified": true,
-	})
+	}))
 	if _, err := svc.CompleteLogin(ctx, state, "code-none"); err == nil {
 		t.Fatal("expected alg=none JWT to be rejected")
 	}
 
 	// 5. Mauvais nonce => refusé
 	state, _ = begin()
-	nextToken = signTestRS256(t, priv, "RS256", "k1", map[string]any{
+	setToken(signTestRS256(t, priv, "RS256", "k1", map[string]any{
 		"iss": idpURL, "sub": "user-1", "aud": "moenito-client",
 		"exp": time.Now().Add(5 * time.Minute).Unix(), "nonce": "wrong-nonce",
 		"email": "admin@example.com", "email_verified": true,
-	})
+	}))
 	if _, err := svc.CompleteLogin(ctx, state, "code-nonce"); err == nil {
 		t.Fatal("expected wrong nonce to be rejected")
 	}
 
 	// 6. Token expiré => refusé
 	state, nonce = begin()
-	nextToken = signTestRS256(t, priv, "RS256", "k1", map[string]any{
+	setToken(signTestRS256(t, priv, "RS256", "k1", map[string]any{
 		"iss": idpURL, "sub": "user-1", "aud": "moenito-client",
 		"exp": time.Now().Add(-5 * time.Minute).Unix(), "nonce": nonce,
 		"email": "admin@example.com", "email_verified": true,
-	})
+	}))
 	if _, err := svc.CompleteLogin(ctx, state, "code-exp"); err == nil {
 		t.Fatal("expected expired id_token to be rejected")
 	}
