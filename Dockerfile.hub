@@ -8,7 +8,7 @@ RUN npm run build
 
 # Stage 2: Build Go Hub with embedded frontend (cross-compilation native, sans émulation QEMU)
 FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS go-builder
-ARG VERSION=1.0.5
+ARG VERSION=1.1.0
 ARG TARGETOS=linux
 ARG TARGETARCH
 WORKDIR /src

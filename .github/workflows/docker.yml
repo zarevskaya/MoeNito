@@ -24,6 +24,12 @@ jobs:
       - run: cd shared && go test -race ./...
       - run: cd agent && go test -race ./...
       - run: cd hub && go test -race ./...
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+      - run: cd web && npm ci --no-audit --no-fund && npm run build
 
   build-and-push:
     needs: test
@@ -76,7 +82,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           build-args: |
-            VERSION=${{ steps.meta.outputs.version || '1.0.5' }}
+            VERSION=${{ steps.meta.outputs.version || '1.1.0' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.scope }}
