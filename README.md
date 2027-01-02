@@ -18,14 +18,13 @@ Conçue pour un usage personnel ou homelab (**un seul compte administrateur**), 
 ## Aperçu
 
 <p align="center">
-  <img src="screenshots/1.png" alt="Aperçu MoeNito 1" width="100%">
+  <img src="screenshots/1.png" alt="MoeNito — Tableau de bord multi-serveurs" width="100%">
 </p>
-<p align="center">
-  <img src="screenshots/2.png" alt="Aperçu MoeNito 2" width="100%">
-</p>
-<p align="center">
-  <img src="screenshots/3.png" alt="Aperçu MoeNito 3" width="100%">
-</p>
+
+| Mises à jour système | Nœuds & Agents |
+| :---: | :---: |
+| ![Mises à jour système](screenshots/2.png) | ![Nœuds et Agents MoeNito](screenshots/3.png) |
+| *Détection et installation des mises à jour OS en 1 clic* | *Gestion du parc de serveurs et déploiement rapide des agents* |
 
 ---
 
